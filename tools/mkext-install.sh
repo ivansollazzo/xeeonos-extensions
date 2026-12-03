@@ -20,7 +20,10 @@ SigLevel = Required DatabaseOptional
 # The packages' install hooks and scripts expect a whole system around them;
 # what they do is done at boot instead (users, /etc, /var: systemd).
 HookDir = /tmp/nohooks
-ParallelDownloads = 8
+# The Arch Linux Archive stalls when many big files are asked at once
+# (rocm-sdk: 6 GB): few downloads at a time, and no "too slow" timeout.
+ParallelDownloads = 3
+DisableDownloadTimeout
 DisableSandbox
 
 [core]
@@ -29,6 +32,19 @@ Server = https://archive.archlinux.org/repos/$snapshot/\$repo/os/\$arch
 [extra]
 Server = https://archive.archlinux.org/repos/$snapshot/\$repo/os/\$arch
 CONF
+
+# pacman with this configuration. A download that breaks leaves nothing
+# installed, so the same command is tried again (what came stays in /cache).
+pac() {
+    local try
+    for try in 1 2 3; do
+        pacman --config /tmp/pacman.conf --cachedir /cache --gpgdir /etc/pacman.d/gnupg \
+            --noconfirm --noscriptlet "$@" && return 0
+        echo "::warning::pacman failed (attempt $try of 3)"
+        sleep $((try * 30))
+    done
+    return 1
+}
 
 # The Arch keys that sign the packages.
 pacman-key --init >/dev/null
@@ -52,25 +68,19 @@ for conf in /src/extensions/"$only"/extension.conf; do
     if [[ -n $Requires ]]; then
         for dep in $(/src/tools/requires.sh "$name"); do
             # shellcheck disable=SC2046
-            pacman --config /tmp/pacman.conf --root "$root" --dbpath "$root/var/lib/pacman" \
-                --cachedir /cache --gpgdir /etc/pacman.d/gnupg \
-                --noconfirm --noscriptlet --needed -Sy \
+            pac --root "$root" --dbpath "$root/var/lib/pacman" --needed -Sy \
                 $(Packages=""; source "/src/extensions/$dep/extension.conf"; echo "$Packages")
         done
         (cd "$root" && find . -mindepth 1 ! -type d ! -path './var/lib/pacman/*') > /tmp/required-files
     fi
     if [[ -n $Packages ]]; then
         # shellcheck disable=SC2086
-        pacman --config /tmp/pacman.conf --root "$root" --dbpath "$root/var/lib/pacman" \
-            --cachedir /cache --gpgdir /etc/pacman.d/gnupg \
-            --noconfirm --noscriptlet --needed -Sy $Packages
+        pac --root "$root" --dbpath "$root/var/lib/pacman" --needed -Sy $Packages
     fi
     # Packages of the system, installed again whole (their headers).
     if [[ -n $Reinstall ]]; then
         # shellcheck disable=SC2086
-        pacman --config /tmp/pacman.conf --root "$root" --dbpath "$root/var/lib/pacman" \
-            --cachedir /cache --gpgdir /etc/pacman.d/gnupg \
-            --noconfirm --noscriptlet -Sy $Reinstall
+        pac --root "$root" --dbpath "$root/var/lib/pacman" -Sy $Reinstall
     fi
     if [[ -n $Requires ]]; then
         (cd "$root" && xargs -d '\n' rm -f < /tmp/required-files)
