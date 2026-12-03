@@ -31,6 +31,10 @@ Server = https://archive.archlinux.org/repos/$snapshot/\$repo/os/\$arch
 
 [extra]
 Server = https://archive.archlinux.org/repos/$snapshot/\$repo/os/\$arch
+
+# multilib: steam-devices lives there (only the device rules, nothing 32-bit).
+[multilib]
+Server = https://archive.archlinux.org/repos/$snapshot/\$repo/os/\$arch
 CONF
 
 # pacman with this configuration. A download that breaks leaves nothing
