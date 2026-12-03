@@ -1,0 +1,6 @@
+# Run as root in a XeeonOS virtual machine with the extension on
+# (tools/boot-check.sh). Fails on the first command that fails.
+# No controller in the virtual machine: the rules are there and udev reads
+# them without errors.
+ls /usr/lib/udev/rules.d/*-steam-input.rules /usr/lib/udev/rules.d/*-steam-vr.rules
+udevadm verify /usr/lib/udev/rules.d/*-steam-input.rules /usr/lib/udev/rules.d/*-steam-vr.rules

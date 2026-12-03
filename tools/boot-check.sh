@@ -23,12 +23,16 @@ out=$(realpath "${3:?out dir missing}")
 sys=${4:?system dir missing}
 work=$(mktemp -d -p "${WORK:-${RUNNER_TEMP:-/tmp}}")
 
+# boot-test.sh serves files with ci/http-server.py, found next to it.
+mkdir "$work/ci"
 if [[ -n ${BOOT_TEST:-} ]]; then
     # Called from the CI of the main repository: its own boot-test.sh.
     cp "$BOOT_TEST" "$work/boot-test.sh"
+    cp "$(dirname "$BOOT_TEST")/ci/http-server.py" "$work/ci/"
 else
-    curl -sSfL "https://raw.githubusercontent.com/ivansollazzo/xeeonos/${XEEONOS_REF:-testing}/tools/boot-test.sh" \
-        -o "$work/boot-test.sh"
+    raw="https://raw.githubusercontent.com/ivansollazzo/xeeonos/${XEEONOS_REF:-testing}/tools"
+    curl -sSfL "$raw/boot-test.sh" -o "$work/boot-test.sh"
+    curl -sSfL "$raw/ci/http-server.py" -o "$work/ci/http-server.py"
 fi
 chmod +x "$work/boot-test.sh"
 tools/mkdisk.sh "$sys" "$version" "$work/disk.raw"
