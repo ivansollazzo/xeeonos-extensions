@@ -9,3 +9,11 @@ done
 # psmouse asks for the touchpad over SMBus.
 modprobe -c | grep -qx 'options psmouse synaptics_intertouch=1'
 echo "psmouse: synaptics_intertouch=1"
+# The loaded psmouse (the virtual machine has a PS/2 mouse, so udev loads it
+# at boot) is the patched one, even when udev got there before the
+# extension: the reload service swapped it (a stock one has no O taint).
+journalctl -b -u xeeonos-t14-touchpad --no-pager
+grep -q O /sys/module/psmouse/taint
+echo "psmouse: patched module loaded"
+grep -q O /sys/module/i2c_piix4/taint
+echo "i2c_piix4: patched module loaded"
