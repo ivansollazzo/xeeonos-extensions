@@ -8,9 +8,10 @@ name: Build
 # rest back, and "Re-run failed jobs" builds only that one again.
 #
 #   XeeonOS publishes a build   all extensions, for that version (the main
-#                               repository sends "xeeonos-published"), published;
-#                               for a stable release, only those it has not
-#                               published itself
+#                               repository sends "xeeonos-published", handed on
+#                               to the channel's branch as "Run workflow"),
+#                               published, except those already published (a
+#                               stable release publishes them itself)
 #   push to a channel branch    the extensions the push changes (all of them if
 #                               it changes tools/ or the workflows), for the
 #                               newest version of that channel, published
@@ -40,6 +41,10 @@ on:
       extensions:
         description: Extensions, separated by spaces (empty = all)
         required: false
+      skip-published:
+        description: Leave out the extensions already published for the version
+        type: boolean
+        default: false
 
 concurrency:
   # A pull request: only its newest push. Anything else runs to the end
@@ -57,8 +62,33 @@ defaults:
     shell: bash
 
 jobs:
+  # GitHub runs repository_dispatch with the workflow of the default branch,
+  # whatever the channel: hand it on to the channel's own branch, so each
+  # channel builds with its own workflow and tools.
+  forward:
+    name: Hand on to the channel's branch
+    if: github.event_name == 'repository_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.event.client_payload.version }}
+          CHANNEL: ${{ github.event.client_payload.channel }}
+        run: |
+          if [[ ! $VERSION =~ ^[0-9]{2}\.[0-9]{1,2}([.-][A-Za-z0-9.]+)?$ ]] ||
+             [[ ! $CHANNEL =~ ^(testing|stable)$ ]]; then
+            echo "::error::bad version or channel: '$VERSION' '$CHANNEL'"
+            exit 1
+          fi
+          gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref "$CHANNEL" \
+            -f channel="$CHANNEL" -f version="$VERSION" -f skip-published=true
+          echo "Build of the extensions for XeeonOS $VERSION started on $CHANNEL" >> "$GITHUB_STEP_SUMMARY"
+
   plan:
     name: What to build
+    if: github.event_name != 'repository_dispatch'
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.plan.outputs.version }}
@@ -74,29 +104,19 @@ jobs:
       - id: plan
         env:
           EVENT: ${{ github.event_name }}
-          DISPATCH_VERSION: ${{ github.event.client_payload.version }}
-          DISPATCH_CHANNEL: ${{ github.event.client_payload.channel }}
           INPUT_CHANNEL: ${{ inputs.channel }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_NAMES: ${{ inputs.extensions }}
+          INPUT_SKIP: ${{ inputs.skip-published }}
           BEFORE: ${{ github.event.before }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_BASE_REF: ${{ github.base_ref }}
         run: |
           case $EVENT in
-            repository_dispatch)
-              if [[ ! $DISPATCH_VERSION =~ ^[0-9]{2}\.[0-9]{1,2}([.-][A-Za-z0-9.]+)?$ ]] ||
-                 [[ ! $DISPATCH_CHANNEL =~ ^(testing|stable)$ ]]; then
-                echo "::error::bad version or channel: '$DISPATCH_VERSION' '$DISPATCH_CHANNEL'"
-                exit 1
-              fi
-              # The recipes of that channel's branch.
-              git checkout --quiet "origin/$DISPATCH_CHANNEL"
-              ref=$DISPATCH_CHANNEL publish=yes
-              SKIP_PUBLISHED=yes tools/plan.sh "$DISPATCH_CHANNEL" "$DISPATCH_VERSION" "" > plan.txt ;;
             workflow_dispatch)
               git checkout --quiet "origin/$INPUT_CHANNEL"
               ref=$INPUT_CHANNEL publish=yes
+              [[ $INPUT_SKIP == true ]] && export SKIP_PUBLISHED=yes
               tools/plan.sh "$INPUT_CHANNEL" "$INPUT_VERSION" "$INPUT_NAMES" > plan.txt ;;
             push)
               ref=$GITHUB_SHA publish=yes
@@ -189,7 +209,7 @@ jobs:
   result:
     name: Build and check the extensions
     needs: [plan, extension]
-    if: always()
+    if: always() && github.event_name != 'repository_dispatch'
     runs-on: ubuntu-24.04
     steps:
       - env:
