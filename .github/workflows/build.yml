@@ -3,9 +3,9 @@ name: Build
 # Every extension on its own: built for one XeeonOS version, checked and tried
 # on that very system in a virtual machine (KVM), by the workflow
 # .github/workflows/extension.yml of the XeeonOS repository (the same job its
-# own CI uses, with its tools/ext/). Then the green ones are published
-# together, and the signed list is made once. A broken one does not hold the
-# rest back, and "Re-run failed jobs" builds only that one again.
+# own CI uses, with its tools/ext/). Each one is published by its own job as
+# soon as it is green, and remakes the signed list; the list is made once more
+# at the end. A broken or slow one does not hold the rest back, and "Re-run failed jobs" builds only that one again.
 #
 #   XeeonOS publishes a build   all extensions, for that version (the main
 #                               repository sends "xeeonos-published", handed on
@@ -144,9 +144,12 @@ jobs:
     name: Extension
     needs: plan
     if: needs.plan.outputs.names != '[]'
+    # packages: write and the key: each extension is published by its own
+    # job as soon as it is green (publish), not after all the others.
     permissions:
       contents: read
       actions: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -157,11 +160,16 @@ jobs:
       name: ${{ matrix.name }}
       xeeonos-ref: testing
       extensions-ref: ${{ needs.plan.outputs.ref }}
+      publish: ${{ needs.plan.outputs.publish == 'yes' }}
+    secrets:
+      signing-key: ${{ secrets.XEEONOS_SIGNING_KEY }}
 
-  # The green ones (their artifacts extension-<name>), then the signed list
-  # once, with every extension published for that version so far.
+  # Each extension publishes itself and remakes the signed list as soon as
+  # it is green (extension job). Two of them finishing together can each
+  # write the list without the other: it is made once more here, at the
+  # end, with every extension published for that version so far.
   publish:
-    name: Publish
+    name: Signed list
     needs: [plan, extension]
     if: always() && needs.plan.outputs.publish == 'yes' && needs.plan.result == 'success' && needs.plan.outputs.names != '[]'
     runs-on: ubuntu-24.04
@@ -173,29 +181,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Room for the files (rocm-sdk is several GB)
-        run: |
-          sudo mkdir -p /mnt/work
-          sudo chown "$(id -u):$(id -g)" /mnt/work
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: extension-*
-          path: /mnt/work/out
-          merge-multiple: true
-
       - name: oras and the signing key
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNING_KEY_ARMORED: ${{ secrets.XEEONOS_SIGNING_KEY }}
         run: tools/publish-setup.sh
-
-      - name: Publish
-        run: |
-          shopt -s nullglob
-          for conf in /mnt/work/out/*.conf; do
-            tools/publish.sh "$VERSION" "$(basename "$conf" .conf)" /mnt/work/out | tee -a "$GITHUB_STEP_SUMMARY"
-          done
 
       - name: The signed list xctl reads
         run: |
