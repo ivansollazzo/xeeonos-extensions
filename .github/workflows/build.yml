@@ -1,17 +1,16 @@
 name: Build
 
 # Every extension on its own: built for one XeeonOS version, checked and tried
-# on that very system in a virtual machine (KVM), by the workflow
-# .github/workflows/extension.yml of the XeeonOS repository (the same job its
-# own CI uses, with its tools/ext/). Each one is published by its own job as
+# on that very system in a virtual machine (KVM), by extension.yml (with the
+# tools/ext/ of the XeeonOS repository). Only this repository builds and
+# publishes the optional extensions. Each one is published by its own job as
 # soon as it is green, and remakes the signed list; the list is made once more
 # at the end. A broken or slow one does not hold the rest back, and "Re-run failed jobs" builds only that one again.
 #
 #   XeeonOS publishes a build   all extensions, for that version (the main
 #                               repository sends "xeeonos-published", handed on
 #                               to the channel's branch as "Run workflow"),
-#                               published, except those already published (a
-#                               stable release publishes them itself)
+#                               published, except those already published
 #   push to a channel branch    the extensions the push changes (all of them if
 #                               it changes tools/ or the workflows), for the
 #                               newest version of that channel, published
@@ -138,8 +137,7 @@ jobs:
             echo "Publish: $publish"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # The job itself lives in the XeeonOS repository (one definition for both
-  # repositories). Its branch: the one of this channel.
+  # The job: extension.yml. The XeeonOS tools it uses: branch testing.
   extension:
     name: Extension
     needs: plan
@@ -154,7 +152,7 @@ jobs:
       fail-fast: false
       matrix:
         name: ${{ fromJSON(needs.plan.outputs.names) }}
-    uses: ivansollazzo/xeeonos/.github/workflows/extension.yml@testing
+    uses: ./.github/workflows/extension.yml
     with:
       version: ${{ needs.plan.outputs.version }}
       name: ${{ matrix.name }}

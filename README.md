@@ -56,13 +56,14 @@ it is made from that version's own package list and Arch snapshot.
 1. XeeonOS publishes a build (testing, or a stable release)
    with its package list, and tells this repository.
 2. The workflow **Build** starts by itself: one job per extension, side by
-   side, defined once in the XeeonOS repository
-   (`.github/workflows/extension.yml`, with its tools in `tools/ext/`). Each
+   side (`.github/workflows/extension.yml`, with the tools in `tools/ext/` of
+   the XeeonOS repository). Only this repository builds and publishes the
+   optional extensions; XeeonOS builds only its included ones. Each
    one is built against that version (`mkext.sh`), its image is checked
    (`check.sh`), and it is tried on that very XeeonOS in a virtual machine
    with KVM (`boot-check.sh`: xctl downloads it from a signed source and
    turns it on, then after a restart its own `test` runs).
-3. The green ones are **published** as
+3. Each one is **published** by its own job as soon as it is green, as
    `ghcr.io/ivansollazzo/xeeonos-extensions:<version>.<name>`, then the list
    of all the ones published for that version, signed with the XeeonOS
    update key, goes to `ghcr.io/ivansollazzo/xeeonos-extensions:<version>`:
