@@ -1,5 +1,5 @@
 # Run as root in a XeeonOS virtual machine with the extension on
-# (tools/ext/boot-check.sh of the XeeonOS repository). Fails on the first command that fails.
+# (tools/boot-check.sh). Fails on the first command that fails.
 # tlp.service is a oneshot started at boot: it may still be "activating" when
 # the test begins. start waits for it to finish (and fails if it failed).
 systemctl start tlp.service
