@@ -1,5 +1,5 @@
 # Run as root in a XeeonOS virtual machine with the extension on
-# (tools/boot-check.sh). Fails on the first command that fails.
+# (tools/ext/boot-check.sh of the XeeonOS repository). Fails on the first command that fails.
 systemctl is-active tlp.service
 tlp-stat -s
 # power-profiles-daemon is masked while TLP is on.

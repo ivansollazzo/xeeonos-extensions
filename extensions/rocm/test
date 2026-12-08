@@ -1,5 +1,5 @@
 # Run as root in a XeeonOS virtual machine with the extension on
-# (tools/boot-check.sh). No AMD GPU there: the runtime is in place and its
+# (tools/ext/boot-check.sh of the XeeonOS repository). No AMD GPU there: the runtime is in place and its
 # libraries are found. Fails on the first command that fails.
 test -d /opt/rocm/lib
 ls /opt/rocm/lib/libamdhip64.so*

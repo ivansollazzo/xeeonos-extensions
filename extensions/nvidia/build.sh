@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build step of the extension nvidia (run by tools/mkext-install.sh in its
+# Build step of the extension nvidia (run by tools/ext/mkext-install.sh of the XeeonOS repository in its
 # Arch container): the module index (modules.dep, ...) made again for the
 # kernel with NVIDIA's modules in it. The system's index does not know them,
 # and the extension's replaces it while it is on.

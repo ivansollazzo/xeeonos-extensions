@@ -8,6 +8,9 @@
 #   names ""       with a diff: the extensions it changes (all of them if it
 #                  changes anything else, such as tools/ or the workflows);
 #                  without: all of them
+# Env: SKIP_PUBLISHED=yes leaves out the extensions already published for
+#      the version (a stable release: the XeeonOS repository publishes them
+#      itself, with the system).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 channel=${1:?usage: plan.sh <channel> <version> <names> [<base> <head>]}
@@ -42,6 +45,22 @@ fi
 for n in $names; do
     [[ -e extensions/$n/extension.conf ]] || { echo "no extension $n" >&2; exit 1; }
 done
+if [[ ${SKIP_PUBLISHED:-} == yes ]]; then
+    repo=${GITHUB_REPOSITORY:-ivansollazzo/xeeonos-extensions}
+    repo=${repo,,}
+    token=$(curl -sSf "https://ghcr.io/token?scope=repository:$repo:pull" | jq -r .token)
+    published=$(curl -sSfL -H "Authorization: Bearer $token" "https://ghcr.io/v2/$repo/tags/list?n=10000" |
+        jq -r '.tags[]?' || true)
+    kept=
+    for n in $names; do
+        if grep -qxF "$version.$n" <<< "$published"; then
+            echo "$n: already published for $version" >&2
+        else
+            kept+=" $n"
+        fi
+    done
+    names=$kept
+fi
 echo "version=$version"
 echo "channel=$channel"
 echo "names=$(printf '%s\n' $names | jq -R . | jq -sc 'map(select(. != ""))')"

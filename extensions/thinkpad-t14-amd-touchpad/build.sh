@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build step of the extension thinkpad-t14-amd-touchpad (run by
-# tools/mkext-install.sh in its Arch container).
+# tools/ext/mkext-install.sh of the XeeonOS repository in its Arch container).
 #
 # The project builds three in-tree kernel modules from pristine kernel files
 # plus its patches, with DKMS. XeeonOS has no DKMS (its /usr is sealed), so
