@@ -3,7 +3,7 @@
 # files an extension build needs (not the whole update):
 #   xeeonos_<version>.pkgdb.tar.zst   the package database of the system
 #   xeeonos_<version>.build.txt       SNAPSHOT=<Arch snapshot>, VERSION=...
-# With --boot, also what tools/mkdisk.sh makes a bootable disk of:
+# With --boot, also what tools/ext/mkdisk.sh (XeeonOS repository) makes a bootable disk of:
 #   xeeonos_<version>.efi             the Unified Kernel Image
 #   xeeonos_<version>.usr-x86-64*.raw.zst, ...usr-x86-64-verity*.raw.zst
 #

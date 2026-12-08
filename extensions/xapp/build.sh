@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build step of the extension xapp (run by tools/mkext-install.sh in its
+# Build step of the extension xapp (run by tools/ext/mkext-install.sh of the XeeonOS repository in its
 # Arch container, as root): check and compile the program `xapp`
 # (source/, a Cargo workspace) and put it into the extension. Rust comes
 # from the same Arch snapshot; --locked: exactly the crates of Cargo.lock.

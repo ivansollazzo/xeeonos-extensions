@@ -864,7 +864,7 @@ e per `xapp build` `podman` o `docker`.
   interfacce solo X11, regole del bus (con le aggiunte a mano), lettura del
   log del proxy, resoconto di `--trace`, finto server X11, sandbox del proxy, `/.xapp-info`,
   prestito dei file, mimeapps.list, versioni e date.
-- In VM (`extensions/xapp/test`, eseguito da `tools/boot-check.sh` sulla
+- In VM (`extensions/xapp/test`, eseguito da `tools/ext/boot-check.sh of the XeeonOS repository` sulla
   versione di XeeonOS pubblicata): un'app di prova costruita nella VM con
   `xapp build --root` (bash e pochi comandi del sistema), messa in
   `~/Applications` durante una sessione GNOME. Si verificano: il menu, il
