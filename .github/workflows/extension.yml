@@ -16,24 +16,6 @@ name: Extension
 # Permissions and secrets: those of build.yml (contents and actions read,
 # packages write; secrets: inherit, for XEEONOS_SIGNING_KEY).
 
-on: the only definition of this job, used by
-# - build.yml here: pull requests to stable and the publishing of stable try
-#   every optional extension on their own images (system from this run);
-# - the CI of xeeonos-extensions: every extension it builds and publishes
-#   (system from ghcr.io), with this workflow of its channel's branch.
-#
-# Steps: the system's package list and Arch snapshot, the extension built
-# with tools/ext/mkext.sh, its image checked (tools/ext/check.sh), then
-# tried in a virtual machine (tools/ext/boot-check.sh). The result (the
-# .xext files and manifests) is uploaded as the artifact extension-<name>.
-# With publish (xeeonos-extensions only), the extension is also published
-# here, as soon as it is green, on its own (tools/publish.sh of
-# xeeonos-extensions), and the signed list xctl reads is made again
-# (tools/index.sh): it does not wait for the other extensions.
-#
-# Permissions: the job takes those of the caller (contents and actions
-# read; packages write too when it publishes).
-
 on:
   workflow_call:
     inputs:
