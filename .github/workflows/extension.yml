@@ -13,8 +13,8 @@ name: Extension
 # then pushed on its own (tools/publish.sh) and the signed list xctl reads is
 # made again (tools/index.sh): it does not wait for the other extensions.
 #
-# Permissions: the job takes those of build.yml (contents and actions read,
-# packages write).
+# Permissions and secrets: those of build.yml (contents and actions read,
+# packages write; secrets: inherit, for XEEONOS_SIGNING_KEY).
 
 on: the only definition of this job, used by
 # - build.yml here: pull requests to stable and the publishing of stable try
@@ -57,10 +57,6 @@ on:
         description: Publish the extension when it is green
         type: boolean
         default: false
-    secrets:
-      signing-key:
-        description: The XeeonOS update key (armored), for the signed list
-        required: false
 
 jobs:
   extension:
@@ -146,7 +142,7 @@ jobs:
         working-directory: xeeonos-extensions
         env:
           GH_TOKEN: ${{ github.token }}
-          SIGNING_KEY_ARMORED: ${{ secrets.signing-key }}
+          SIGNING_KEY_ARMORED: ${{ secrets.XEEONOS_SIGNING_KEY }}
         run: |
           if [[ -z $SIGNING_KEY_ARMORED ]]; then
             echo "::error::XEEONOS_SIGNING_KEY is not set: nothing published"

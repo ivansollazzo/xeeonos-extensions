@@ -159,8 +159,7 @@ jobs:
       xeeonos-ref: testing
       extensions-ref: ${{ needs.plan.outputs.ref }}
       publish: ${{ needs.plan.outputs.publish == 'yes' }}
-    secrets:
-      signing-key: ${{ secrets.XEEONOS_SIGNING_KEY }}
+    secrets: inherit
 
   # Each extension publishes itself and remakes the signed list as soon as
   # it is green (extension job). Two of them finishing together can each
