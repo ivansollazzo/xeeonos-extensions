@@ -12,6 +12,10 @@ fail() { echo "FAIL: $*"; exit 1; }
 expect() { # <pattern> <text>: the text has a line matching the pattern
     grep -Eq -- "$1" <<< "$2" || { printf '%s\n' "$2"; fail "expected: $1"; }
 }
+same() { # <file> <file>: same content (the system has no cmp)
+    test -f "$2" || fail "missing: $2"
+    test "$(sha256sum < "$1")" = "$(sha256sum < "$2")" || fail "different: $2"
+}
 
 command -v xshare
 systemctl is-active xshared.service
@@ -80,14 +84,14 @@ test "$(code "$api/upload?sessionId=$sid&fileId=f1&token=$token" --data-binary @
 # shellcheck disable=SC1091
 downloads=$(HOME=$home; . "$home/.config/user-dirs.dirs" 2>/dev/null || true; echo "${XDG_DOWNLOAD_DIR:-$home/Downloads}")
 echo "downloads: $downloads"
-cmp "$work/photo.jpg" "$downloads/photo.jpg"
+same "$work/photo.jpg" "$downloads/photo.jpg"
 test "$(stat -c %U "$downloads/photo.jpg")" = test
 
 # The same name again: a new file next to it, never over it.
 prepare "" "$(files photo.jpg "$size" "$sum")" accept
 sid=$(jq -r .sessionId "$work/prep"); token=$(jq -r .files.f1 "$work/prep")
 test "$(code "$api/upload?sessionId=$sid&fileId=f1&token=$token" --data-binary @"$work/photo.jpg")" = 200
-cmp "$work/photo.jpg" "$downloads/photo (2).jpg"
+same "$work/photo.jpg" "$downloads/photo (2).jpg"
 
 # A name that tries to leave Downloads stays inside it.
 echo secret > "$work/note.txt"
@@ -96,7 +100,7 @@ prepare "" "$(files ../../../etc/evil.txt "$nsize" "$nsum")" accept
 sid=$(jq -r .sessionId "$work/prep"); token=$(jq -r .files.f1 "$work/prep")
 test "$(code "$api/upload?sessionId=$sid&fileId=f1&token=$token" --data-binary @"$work/note.txt")" = 200
 test ! -e /etc/evil.txt && test ! -e "$home/etc/evil.txt"
-cmp "$work/note.txt" "$downloads/etc/evil.txt"
+same "$work/note.txt" "$downloads/etc/evil.txt"
 
 # A damaged file (checksum differs) is refused and not kept.
 prepare "" "$(files damaged.bin "$nsize" "0000")" accept
@@ -128,9 +132,9 @@ xshare accept
 wait
 cat "$work/send"
 expect '^exit 0' "$(cat "$work/send")"
-cmp "$work/note.txt" "$downloads/note.txt"
-cmp "$work/album/a.txt" "$downloads/album/a.txt"
-cmp "$work/album/sub/b.txt" "$downloads/album/sub/b.txt"
+same "$work/note.txt" "$downloads/note.txt"
+same "$work/album/a.txt" "$downloads/album/a.txt"
+same "$work/album/sub/b.txt" "$downloads/album/sub/b.txt"
 
 # The notifications reached GNOME (no error from the agent).
 log=$(journalctl -b -u "xshare-agent@$uid.service" -u xshared.service --no-pager -o cat)
