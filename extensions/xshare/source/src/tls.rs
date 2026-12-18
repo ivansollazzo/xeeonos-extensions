@@ -181,15 +181,22 @@ impl ServerCertVerifier for AnyCertificate {
     }
 }
 
-pub fn client_config() -> Arc<ClientConfig> {
+/// The client side, towards other devices. It presents this device's own
+/// certificate: LocalSend (iPhone and newer versions elsewhere) asks the
+/// sender for one and checks that its SHA-256 is the fingerprint the sender
+/// announced; without it the connection is refused (CertificateRequired).
+pub fn client_config(id: &Identity) -> io::Result<Arc<ClientConfig>> {
     let p = provider();
+    let key_der = pem_der(&id.key_pem, "PRIVATE KEY")?;
+    let key = PrivateKeyDer::Pkcs8(key_der.into());
     let config = ClientConfig::builder_with_provider(p.clone())
         .with_safe_default_protocol_versions()
-        .expect("TLS versions of the ring provider")
+        .map_err(io::Error::other)?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(AnyCertificate(p)))
-        .with_no_client_auth();
-    Arc::new(config)
+        .with_client_auth_cert(vec![id.cert.clone()], key)
+        .map_err(io::Error::other)?;
+    Ok(Arc::new(config))
 }
 
 #[cfg(test)]

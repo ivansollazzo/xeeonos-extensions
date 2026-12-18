@@ -145,7 +145,7 @@ pub fn run() -> io::Result<()> {
     let port = config.port;
     let d = Arc::new(Daemon {
         server_tls: tls::server_config(&id)?,
-        client_tls: tls::client_config(),
+        client_tls: tls::client_config(&id)?,
         id,
         config: Mutex::new(config),
         devices: Mutex::new(HashMap::new()),
