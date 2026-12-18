@@ -45,6 +45,9 @@ impl Visibility {
 pub struct Favorite {
     pub fingerprint: String,
     pub alias: String,
+    /// "192.168.1.40:53317" for a device added by hand (by its address):
+    /// looked up there, as it may not answer the discovery.
+    pub address: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -56,6 +59,9 @@ pub struct Config {
     pub favorites: Vec<Favorite>,
     pub auto_accept_favorites: bool,
     pub port: u16,
+    /// Also look for devices address by address (each /24 of this computer),
+    /// for networks that block multicast.
+    pub scan_subnet: bool,
 }
 
 pub fn now() -> u64 {
@@ -93,6 +99,7 @@ impl Default for Config {
             favorites: Vec::new(),
             auto_accept_favorites: true,
             port: DEFAULT_PORT,
+            scan_subnet: false,
         }
     }
 }
@@ -125,11 +132,13 @@ impl Config {
                     c.favorites.push(Favorite {
                         fingerprint: fp.to_string(),
                         alias: f["alias"].as_str().unwrap_or("").to_string(),
+                        address: f["address"].as_str().map(String::from),
                     });
                 }
             }
         }
         c.auto_accept_favorites = v["autoAcceptFavorites"].as_bool().unwrap_or(true);
+        c.scan_subnet = v["scanSubnet"].as_bool().unwrap_or(false);
         if let Some(p) = v["port"].as_u64().filter(|p| (1024..=65535).contains(p)) {
             c.port = p as u16;
         }
@@ -147,10 +156,11 @@ impl Config {
             "until": until,
             "pin": self.pin,
             "favorites": self.favorites.iter()
-                .map(|f| json!({"fingerprint": f.fingerprint, "alias": f.alias}))
+                .map(|f| json!({"fingerprint": f.fingerprint, "alias": f.alias, "address": f.address}))
                 .collect::<Vec<_>>(),
             "autoAcceptFavorites": self.auto_accept_favorites,
             "port": self.port,
+            "scanSubnet": self.scan_subnet,
         })
     }
 
@@ -186,6 +196,7 @@ mod tests {
         c.favorites.push(Favorite {
             fingerprint: "AB".into(),
             alias: "iPhone".into(),
+            address: None,
         });
         c.save(&dir).unwrap();
         let d = Config::load(&dir);

@@ -2,6 +2,7 @@
 # (tools/ext/boot-check.sh of the XeeonOS repository). Fails on the first command that fails.
 #
 # The service and its user, the firewall, a GNOME session for a test user;
+# text, share via link (the page for browsers), history;
 # then a LocalSend v2 client made of curl (as a phone would talk to it):
 # discovery answer, hidden, accept, refuse, PIN, a damaged file, a name that
 # tries to leave Downloads; and `xshare send` to itself (files and a folder).
@@ -29,6 +30,91 @@ expect '^Visibility: +everyone' "$(xshare status)"
 id test >/dev/null 2>&1 || useradd --create-home --user-group test
 home=/home/test
 uid=$(id -u test)
+# A helper extension of this test only (in the test user's home, read by
+# GNOME Shell at login): screenshots of the whole screen, keys, and the
+# quick settings opened, over D-Bus (org.xeeonos.Test on org.gnome.Shell).
+shell_version=$(gnome-shell --version | grep -oE '[0-9]+' | head -1)
+helper=$home/.local/share/gnome-shell/extensions/xshare-test@ci
+mkdir -p "$helper"
+printf '{"uuid": "xshare-test@ci", "name": "xshare test", "description": "CI only", "shell-version": ["%s"]}\n' \
+    "$shell_version" > "$helper/metadata.json"
+cat > "$helper/extension.js" <<'JS'
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Shell from 'gi://Shell';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+
+Gio._promisify(Shell.Screenshot.prototype, 'screenshot');
+Gio._promisify(Gio.File.prototype, 'replace_async');
+Gio._promisify(Gio.OutputStream.prototype, 'close_async');
+
+const XML = `<node><interface name="org.xeeonos.Test">
+  <method name="Shot"><arg type="s" direction="in"/></method>
+  <method name="Keys"><arg type="s" direction="in"/></method>
+  <method name="QuickSettings"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
+  <method name="Close"/>
+</interface></node>`;
+
+export default class Test extends Extension {
+    enable() {
+        // (Clutter.get_default_backend() is gone in recent GNOME.)
+        let keyboard = null;
+        const device = () => {
+            if (!keyboard) {
+                const backend = global.stage.context?.get_backend?.() ?? Clutter.get_default_backend();
+                keyboard = backend.get_default_seat()
+                    .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+            }
+            return keyboard;
+        };
+        const quick = () => Main.panel.statusArea.quickSettings;
+        this._dbus = Gio.DBusExportedObject.wrapJSObject(XML, {
+            async ShotAsync([path], invocation) {
+                try {
+                    const stream = await Gio.File.new_for_path(path)
+                        .replace_async(null, false, Gio.FileCreateFlags.NONE, 0, null);
+                    await new Shell.Screenshot().screenshot(false, stream);
+                    await stream.close_async(0, null);
+                    invocation.return_value(null);
+                } catch (e) {
+                    invocation.return_error_literal(Gio.DBusError, Gio.DBusError.FAILED, `${e}`);
+                }
+            },
+            // "shift+F10", "Escape": pressed in order, released in reverse.
+            Keys(combo) {
+                const keys = combo.split('+').map(k =>
+                    Clutter[`KEY_${k === 'shift' ? 'Shift_L' : k === 'ctrl' ? 'Control_L' : k}`]);
+                const t = () => GLib.get_monotonic_time();
+                keys.forEach(k => device().notify_keyval(t(), k, Clutter.KeyState.PRESSED));
+                keys.reverse().forEach(k => device().notify_keyval(t(), k, Clutter.KeyState.RELEASED));
+            },
+            // Open the quick settings and the menu of the toggle with this title.
+            QuickSettings(title) {
+                quick().menu.open();
+                const grid = quick().menu._grid;
+                for (const item of grid.get_children()) {
+                    if (item.title === title && item.menu) {
+                        item.menu.open();
+                        return true;
+                    }
+                }
+                return false;
+            },
+            Close() {
+                quick().menu.close();
+            },
+        });
+        this._dbus.export(Gio.DBus.session, '/org/xeeonos/Test');
+    }
+
+    disable() {
+        this._dbus.unexport();
+    }
+}
+JS
+chown -R test:test "$home/.local"
 systemctl start --no-block graphical.target
 rm -rf /etc/gdm
 mkdir /etc/gdm
@@ -135,6 +221,151 @@ expect '^exit 0' "$(cat "$work/send")"
 same "$work/note.txt" "$downloads/note.txt"
 same "$work/album/a.txt" "$downloads/album/a.txt"
 same "$work/album/sub/b.txt" "$downloads/album/sub/b.txt"
+
+# ---- Text, share via link, history (the service) ----------------------
+
+# A text or link: answered 204 (no upload), kept in the history.
+text='{"info":'"$info"',"files":{"t":{"id":"t","fileName":"link.txt","size":27,"fileType":"text/plain","preview":"https://xeeonos.github.io/"}}}'
+test "$(code "$api/prepare-upload" -d "$text")" = 204 || fail "text not answered 204"
+expect 'in +text +Test phone +https://xeeonos.github.io/' "$(xshare history)"
+text_id=$(xshare history --json | jq -r '[.[] | select(.state == "text")][0].id')
+
+# Share via link: the page for any browser (plain HTTP on the same port),
+# behind the confirmation; then the file itself.
+echo "shared by link" > "$work/linked.txt"
+xshare share "$work/linked.txt" > "$work/share" 2>&1 &
+share=$!
+for _ in $(seq 50); do grep -q '^http' "$work/share" && break; sleep 0.2; done
+cat "$work/share"
+curl -s -A "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1" \
+    http://127.0.0.1:53317/ > "$work/page" &
+page=$!
+wait_request
+expect 'wants to download' "$(xshare status)"
+xshare accept
+wait "$page"
+expect 'linked.txt' "$(cat "$work/page")"
+link=$(grep -o 'sessionId=[a-f0-9]*&amp;fileId=[^"]*' "$work/page" | head -1 | sed 's/&amp;/\&/')
+test "$(curl -s "http://127.0.0.1:53317/api/localsend/v2/download?$link")" = "shared by link" ||
+    fail "the shared file did not download"
+kill "$share"; wait "$share" 2>/dev/null || true
+
+# ---- The windows, the quick settings, the Files menu (screenshots) ----
+
+# Commands in the test user's session.
+as_user() {
+    runuser -u test -- env XDG_RUNTIME_DIR="/run/user/$uid" WAYLAND_DISPLAY=wayland-0 \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" "$@"
+}
+helper() { # <method> [args...]
+    as_user gdbus call --session --dest org.gnome.Shell --object-path /org/xeeonos/Test \
+        --method "org.xeeonos.Test.$1" "${@:2}"
+}
+shots=/tmp/xshare-shots
+mkdir -p "$shots"; chown test:test "$shots"
+# A screenshot, printed as base64 lines "PNG64 <name> <data>" (from the job
+# log: grep '^PNG64 <name> ' | cut -d' ' -f3 | base64 -d > <name>.png).
+shot() { # <name>
+    sleep "${2:-3}"
+    helper Shot "$shots/$1.png" >/dev/null || fail "no screenshot $1"
+    base64 -w 3000 "$shots/$1.png" | sed "s/^/PNG64 $1 /"
+}
+window() { # <args>: a window of Sharing; its process id in $win
+    as_user xshare-window "$@" > "$work/window.log" 2>&1 &
+    win=$!
+}
+close() {
+    kill "$win" 2>/dev/null || true
+    pkill -u test -x xshare-window || true
+    wait "$win" 2>/dev/null || true
+    sleep 1
+}
+
+# The quick settings button: the agent turned the extension on at login.
+list=$(as_user gsettings get org.gnome.shell enabled-extensions)
+expect 'sharing@xeeonos.github.io' "$list"
+as_user gsettings set org.gnome.shell enabled-extensions "${list%]}, 'xshare-test@ci']"
+for _ in $(seq 60); do
+    LC_ALL=C as_user gnome-extensions info xshare-test@ci 2>/dev/null | grep -q 'State: ACTIVE' && break
+    sleep 1
+done
+for e in sharing@xeeonos.github.io xshare-test@ci; do
+    LC_ALL=C as_user gnome-extensions info "$e" | grep -q 'State: ACTIVE' ||
+        { LC_ALL=C as_user gnome-extensions info "$e"
+          as_user gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+              --method org.gnome.Shell.Extensions.GetExtensionErrors "$e" || true
+          fail "extension $e not active"; }
+done
+xshare visibility 10min
+expect true "$(helper QuickSettings Sharing)"
+shot quick-settings
+helper Close >/dev/null
+xshare visibility everyone
+
+# Devices nearby (as LocalSend phones and computers announce themselves).
+for d in "MacBook Air|desktop|macOS|F1" "iPhone|mobile|iPhone|F2" "Pixel 9|mobile|Android|F3" \
+         "Living room PC|desktop|XeeonOS|F4" "ThinkPad|desktop|Fedora|F5" "iPad|mobile|iPad|F6"; do
+    IFS='|' read -r a t m f <<< "$d"
+    curl -sk -o /dev/null -X POST "$api/register" \
+        -d '{"alias":"'"$a"'","version":"2.1","deviceModel":"'"$m"'","deviceType":"'"$t"'","fingerprint":"'"$f"'","port":53399,"protocol":"https"}'
+done
+mkdir -p "$home/Pictures"
+cp "$work/photo.jpg" "$home/Pictures/mountain.jpg"
+cp "$work/note.txt" "$home/Pictures/notes.txt"
+chown -R test:test "$home/Pictures"
+window "$home/Pictures/mountain.jpg" "$home/Pictures/notes.txt"
+shot share 6
+close
+
+window --link "$home/Pictures/mountain.jpg"
+shot share-via-link 5
+expect 'sharing' "$(xshare status --json | jq -r 'if .sharing then "sharing" else "no" end')"
+close
+
+# An incoming request: the notification, then its window.
+curl -sk -o /dev/null -X POST "$api/prepare-upload" -d "$(files holiday.jpg "$size" "$sum")" &
+incoming=$!
+wait_request
+shot notification 2
+id=$(xshare status --json | jq -r '.requests[0].id')
+window --request "$id"
+shot request 4
+close
+xshare reject
+wait "$incoming"
+
+window --text "$text_id"
+shot text 4
+close
+window --history
+shot history 4
+close
+window --preferences
+shot preferences 4
+close
+
+# "Share…" in the right-click menu of Files (Nautilus, python-nautilus).
+as_user nautilus --select "$home/Pictures/mountain.jpg" > "$work/nautilus.log" 2>&1 &
+sleep 8
+helper Keys "shift+F10" >/dev/null
+shot files-menu 3
+helper Keys Escape >/dev/null
+pkill -u test -x nautilus || true
+labels=$(python3 - <<'PY'
+# The menu items, from the module Files loads (without Files itself).
+import sys, types
+item = lambda **kw: types.SimpleNamespace(connect=lambda *a: None, **kw)
+gi = types.ModuleType("gi"); repo = types.ModuleType("gi.repository")
+repo.GObject = types.SimpleNamespace(GObject=type("G", (), {}))
+repo.Nautilus = types.SimpleNamespace(MenuProvider=type("M", (), {}), MenuItem=item)
+sys.modules.update({"gi": gi, "gi.repository": repo})
+sys.path.insert(0, "/usr/share/nautilus-python/extensions")
+import xshare
+f = types.SimpleNamespace(get_location=lambda: types.SimpleNamespace(get_path=lambda: "/tmp/a"))
+print("|".join(i.label for i in xshare.SharingMenu().get_file_items([f])))
+PY
+)
+test "$labels" = "Share…|Share via Link…" || fail "Files menu: $labels"
 
 # The notifications reached GNOME (no error from the agent).
 log=$(journalctl -b -u "xshare-agent@$uid.service" -u xshared.service --no-pager -o cat)

@@ -5,19 +5,23 @@
 //! passes the descriptors.
 
 use crate::config::{self, Config, Favorite, Visibility};
+use crate::history::{Entry, History};
+use crate::i18n::Text;
 use crate::ipc::{self, Conn, Listener};
 use crate::net;
 use crate::proto::{self, API, Device};
+use crate::share::{self, Share, SharedFile};
 use crate::tls::{self, Identity};
 use crate::{http, log};
 use rustls::{ClientConfig, ServerConfig, ServerConnection, StreamOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
 use std::os::fd::OwnedFd;
+use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -33,23 +37,39 @@ const SESSION_IDLE: u64 = 300;
 const MAX_CONNECTIONS: usize = 64;
 /// A progress notification at most this often.
 const PROGRESS_EVERY: Duration = Duration::from_millis(700);
+/// The longest text (or link) received in a notification, without a question.
+const MAX_TEXT: u64 = 64 * 1024;
 
-type Reply = (Value, Vec<OwnedFd>);
+type AgentReply = (Value, Vec<OwnedFd>);
 
 /// The agent of one user: its connection and the requests that wait for an answer.
 struct Agent {
     conn: Conn,
-    waiting: Mutex<HashMap<u64, mpsc::Sender<Reply>>>,
+    waiting: Mutex<HashMap<u64, mpsc::Sender<AgentReply>>>,
 }
 
-/// A question to the user: may this device send these files?
+/// A question to the user: may this device send these files (or, for a
+/// share via link, may this visitor download)?
 struct Ask {
     id: u64,
     uid: u32,
     peer: String,
+    fingerprint: String,
+    kind: String,
     files: Vec<(String, u64)>,
+    download: bool,
     answer: Mutex<Option<bool>>,
+    /// Accepted with "add to favorites".
+    favorite: AtomicBool,
     cond: Condvar,
+}
+
+/// What a request on the port gets back.
+enum Reply {
+    Json(u16, Option<Value>),
+    Html(u16, String),
+    /// A file of a share via link (index), streamed.
+    Download(Arc<Share>, usize),
 }
 
 struct InFile {
@@ -85,6 +105,11 @@ pub struct Daemon {
     asks: Mutex<Vec<Arc<Ask>>>,
     incoming: Mutex<Option<Incoming>>,
     cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    history: History,
+    /// The share via link of the window that has one open.
+    share: Mutex<Option<Arc<Share>>>,
+    /// When the agent of a user was last started (not too often).
+    agent_tries: Mutex<HashMap<u32, u64>>,
     next: AtomicU64,
     scanning_until: AtomicU64,
     connections: AtomicUsize,
@@ -121,7 +146,6 @@ pub fn run() -> io::Result<()> {
     let d = Arc::new(Daemon {
         server_tls: tls::server_config(&id)?,
         client_tls: tls::client_config(),
-        dir,
         id,
         config: Mutex::new(config),
         devices: Mutex::new(HashMap::new()),
@@ -129,9 +153,13 @@ pub fn run() -> io::Result<()> {
         asks: Mutex::new(Vec::new()),
         incoming: Mutex::new(None),
         cancels: Mutex::new(HashMap::new()),
+        history: History::load(&dir),
+        share: Mutex::new(None),
+        agent_tries: Mutex::new(HashMap::new()),
         next: AtomicU64::new(1),
         scanning_until: AtomicU64::new(0),
         connections: AtomicUsize::new(0),
+        dir,
     });
     log!(
         "xshare daemon: {} ({}), port {port}",
@@ -179,6 +207,28 @@ pub fn run() -> io::Result<()> {
                     d.announce();
                 }
                 thread::sleep(Duration::from_secs(120));
+            }
+        });
+    }
+    // The agent of the user at the computer runs while they are there
+    // (notifications, the quick settings button, files received).
+    {
+        let d = d.clone();
+        thread::spawn(move || {
+            loop {
+                if let Some(uid) = active_uid().filter(|u| *u >= 1000)
+                    && d.agent(uid).is_none()
+                {
+                    let mut tries = d.agent_tries.lock().unwrap();
+                    let last = tries.get(&uid).copied().unwrap_or(0);
+                    if config::now() >= last + 60 {
+                        tries.insert(uid, config::now());
+                        drop(tries);
+                        let d = d.clone();
+                        thread::spawn(move || d.ensure_agent(uid));
+                    }
+                }
+                thread::sleep(Duration::from_secs(3));
             }
         });
     }
@@ -319,11 +369,75 @@ impl Daemon {
         Err(last)
     }
 
-    fn scan(&self, wait: Duration) -> Vec<Device> {
+    /// One address of the search address by address: quick, HTTPS only.
+    fn probe(&self, ip: IpAddr, port: u16) {
+        if let Ok(r) = net::post_json(
+            &self.client_tls,
+            ip,
+            port,
+            true,
+            &format!("{API}/register"),
+            Some(&self.my_info(None)),
+            Duration::from_millis(1500),
+        ) && r.status == 200
+        {
+            let v: Value = serde_json::from_slice(&r.body).unwrap_or(Value::Null);
+            if let Some(mut dev) = Device::from_info(&v, ip, port, config::now()) {
+                dev.port = port;
+                if let Some(fp) = r.fingerprint {
+                    dev.fingerprint = fp;
+                }
+                self.remember(dev);
+            }
+        }
+    }
+
+    fn scan(self: &Arc<Self>, wait: Duration) -> Vec<Device> {
         let start = config::now();
         self.scanning_until
             .store(start + wait.as_secs() + 30, Ordering::SeqCst);
         self.announce();
+        // Favorites added by their address, and (if asked) every address of
+        // the networks of this computer, side by side with the multicast.
+        let (addresses, subnet, port) = {
+            let c = self.config.lock().unwrap();
+            let list: Vec<String> = c
+                .favorites
+                .iter()
+                .filter_map(|f| f.address.clone())
+                .collect();
+            (list, c.scan_subnet, c.port)
+        };
+        let mut targets: Vec<(IpAddr, u16)> = addresses
+            .iter()
+            .filter_map(|a| a.parse::<std::net::SocketAddr>().ok())
+            .map(|sa| (sa.ip(), sa.port()))
+            .collect();
+        if subnet {
+            for ip in net::local_ipv4() {
+                let o = ip.octets();
+                for last in 1..=254u8 {
+                    if last != o[3] {
+                        targets.push((IpAddr::from([o[0], o[1], o[2], last]), port));
+                    }
+                }
+            }
+        }
+        let d = self.clone();
+        thread::spawn(move || {
+            for chunk in targets.chunks(64) {
+                let handles: Vec<_> = chunk
+                    .iter()
+                    .map(|(ip, port)| {
+                        let (d, ip, port) = (d.clone(), *ip, *port);
+                        thread::spawn(move || d.probe(ip, port))
+                    })
+                    .collect();
+                for h in handles {
+                    let _ = h.join();
+                }
+            }
+        });
         thread::sleep(wait / 2);
         self.announce();
         thread::sleep(wait / 2);
@@ -372,7 +486,7 @@ impl Daemon {
         }
     }
 
-    fn request(&self, agent: &Agent, mut msg: Value, timeout: Duration) -> io::Result<Reply> {
+    fn request(&self, agent: &Agent, mut msg: Value, timeout: Duration) -> io::Result<AgentReply> {
         let id = self.next_id();
         msg["id"] = json!(id);
         let (tx, rx) = mpsc::channel();
@@ -409,7 +523,7 @@ impl Daemon {
             match msg["op"].as_str() {
                 Some("respond") => {
                     let accept = msg["accept"].as_bool().unwrap_or(false);
-                    self.respond(uid, msg["ask"].as_u64(), accept);
+                    self.respond(uid, msg["ask"].as_u64(), accept, false);
                 }
                 Some("cancel") => {
                     if let Some(key) = msg["key"].as_str() {
@@ -434,13 +548,14 @@ impl Daemon {
 
     /// An answer to a question: from the notification or the command line.
     /// Only the user who was asked (or root) answers it.
-    fn respond(&self, uid: u32, ask: Option<u64>, accept: bool) -> usize {
+    fn respond(&self, uid: u32, ask: Option<u64>, accept: bool, favorite: bool) -> usize {
         let asks = self.asks.lock().unwrap();
         let mut n = 0;
         for a in asks.iter() {
             if (uid == 0 || a.uid == uid) && ask.is_none_or(|id| id == a.id) {
                 let mut answer = a.answer.lock().unwrap();
                 if answer.is_none() {
+                    a.favorite.store(favorite, Ordering::SeqCst);
                     *answer = Some(accept);
                     a.cond.notify_all();
                     n += 1;
@@ -452,20 +567,81 @@ impl Daemon {
 
     // ---- the HTTPS server (receiving) ------------------------------------
 
+    /// One connection on the port: HTTPS (LocalSend), or plain HTTP for
+    /// the share via link (browsers refuse a self-signed certificate).
     fn serve(self: &Arc<Self>, tcp: TcpStream) -> io::Result<()> {
         let peer = tcp.peer_addr()?.ip().to_canonical();
         tcp.set_read_timeout(Some(Duration::from_secs(60)))?;
         tcp.set_write_timeout(Some(Duration::from_secs(60)))?;
+        let mut first = [0u8; 1];
+        // A TLS connection starts with a handshake record (0x16).
+        if tcp.peek(&mut first)? == 1 && first[0] != 0x16 {
+            let mut reader = BufReader::with_capacity(64 * 1024, tcp);
+            let req = http::read_request(&mut reader)?;
+            let reply = self.route(&req, &mut reader, peer, false);
+            return self.write_reply(reader.get_mut(), reply);
+        }
         let conn = ServerConnection::new(self.server_tls.clone()).map_err(io::Error::other)?;
         let stream = StreamOwned::new(conn, tcp);
         let mut reader = BufReader::with_capacity(256 * 1024, stream);
         let req = http::read_request(&mut reader)?;
-        let (status, body) = self.route(&req, &mut reader, peer);
+        let reply = self.route(&req, &mut reader, peer, true);
         let stream = reader.get_mut();
-        http::write_response(stream, status, body.as_ref())?;
+        self.write_reply(stream, reply)?;
         stream.conn.send_close_notify();
         let _ = stream.flush();
         Ok(())
+    }
+
+    fn write_reply(&self, w: &mut impl Write, reply: Reply) -> io::Result<()> {
+        match reply {
+            Reply::Json(status, body) => http::write_response(w, status, body.as_ref()),
+            Reply::Html(status, page) => {
+                http::write_head(
+                    w,
+                    status,
+                    "text/html; charset=utf-8",
+                    page.len() as u64,
+                    &[],
+                )?;
+                w.write_all(page.as_bytes())?;
+                w.flush()
+            }
+            Reply::Download(share, i) => {
+                let f = &share.files[i];
+                let base = f.name.rsplit('/').next().unwrap_or(&f.name);
+                let disposition = format!(
+                    "attachment; filename=\"{}\"; filename*=UTF-8''{}",
+                    base.replace(['"', '\\'], "_")
+                        .replace(|c: char| !c.is_ascii(), "_"),
+                    http::encode(base)
+                );
+                http::write_head(
+                    w,
+                    200,
+                    mime(&f.name),
+                    f.size,
+                    &[("Content-Disposition", &disposition)],
+                )?;
+                let mut buf = vec![0u8; 256 * 1024];
+                let mut at = 0u64;
+                while at < f.size {
+                    let want = buf.len().min((f.size - at) as usize);
+                    let n = f.file.read_at(&mut buf[..want], at)?;
+                    if n == 0 {
+                        break;
+                    }
+                    w.write_all(&buf[..n])?;
+                    at += n as u64;
+                }
+                w.flush()?;
+                if at == f.size {
+                    share.downloads.fetch_add(1, Ordering::SeqCst);
+                    let _ = share.events.send(&share::state(&share));
+                }
+                Ok(())
+            }
+        }
     }
 
     fn route<R: io::BufRead>(
@@ -473,11 +649,24 @@ impl Daemon {
         req: &http::Request,
         reader: &mut R,
         peer: IpAddr,
-    ) -> (u16, Option<Value>) {
+        tls: bool,
+    ) -> Reply {
         let route = req.path.strip_prefix(API).unwrap_or("");
         let len = req.body_len();
         let chunked = req.chunked();
-        match (req.method.as_str(), route) {
+        // Plain HTTP: only the share via link (its page and its files).
+        if !tls {
+            return match (req.method.as_str(), req.path.as_str()) {
+                ("GET", "/") => self.share_page(req, peer),
+                ("GET", "/favicon.ico") => Reply::Json(404, None),
+                _ if req.path.starts_with(API) => self.share_api(req, route, peer),
+                _ => Reply::Html(404, String::new()),
+            };
+        }
+        if req.path == "/" && req.method == "GET" {
+            return self.share_page(req, peer);
+        }
+        let (status, body) = match (req.method.as_str(), route) {
             ("POST", "/register") => {
                 let body = http::read_all(http::Body::new(reader, len, chunked), http::MAX_JSON);
                 let port = self.config.lock().unwrap().port;
@@ -513,8 +702,199 @@ impl Daemon {
                 self.cancel_incoming(&id, peer);
                 (200, None)
             }
+            ("POST", "/prepare-download") | ("GET", "/download") => {
+                return self.share_api(req, route, peer);
+            }
             _ => (404, None),
+        };
+        Reply::Json(status, body)
+    }
+
+    // ---- share via link (plain HTTP for browsers, the download API) ------
+
+    fn web_text(req: &http::Request) -> Text {
+        Text::new(
+            req.headers
+                .get("accept-language")
+                .map(String::as_str)
+                .unwrap_or(""),
+        )
+    }
+
+    /// May this visitor download: the PIN, then (if asked) the user's yes.
+    /// None: yes; Some(reply): the page or error to show instead.
+    fn share_gate(
+        self: &Arc<Self>,
+        share: &Arc<Share>,
+        req: &http::Request,
+        peer: IpAddr,
+        page: bool,
+    ) -> Option<Reply> {
+        let t = Self::web_text(req);
+        let alias = self.config.lock().unwrap().alias.clone();
+        let pin = share.pin.lock().unwrap().clone();
+        if let Some(p) = &pin {
+            let given = req.query.get("pin");
+            if given != Some(p) {
+                return Some(if page {
+                    Reply::Html(401, share::pin_page(&t, &alias, given.is_some()))
+                } else {
+                    Reply::Json(401, None)
+                });
+            }
         }
+        if share.refused.lock().unwrap().contains(&peer) {
+            return Some(if page {
+                Reply::Html(403, share::message_page(&t, &alias, t.web_refused()))
+            } else {
+                Reply::Json(403, None)
+            });
+        }
+        if !share.confirm.load(Ordering::SeqCst) || share.approved.lock().unwrap().contains(&peer) {
+            return None;
+        }
+        let who = share::visitor(
+            req.headers
+                .get("user-agent")
+                .map(String::as_str)
+                .unwrap_or(""),
+        );
+        self.ensure_agent(share.uid);
+        let ask = Arc::new(Ask {
+            id: self.next_id(),
+            uid: share.uid,
+            peer: format!("{who} · {peer}"),
+            fingerprint: String::new(),
+            kind: "web".into(),
+            files: share
+                .files
+                .iter()
+                .map(|f| (f.name.clone(), f.size))
+                .collect(),
+            download: true,
+            answer: Mutex::new(None),
+            favorite: AtomicBool::new(false),
+            cond: Condvar::new(),
+        });
+        let yes = self.wait_answer(&ask);
+        if yes {
+            share.approved.lock().unwrap().insert(peer);
+            let mut v = share.visitors.lock().unwrap();
+            if !v.contains(&who) {
+                v.push(who);
+            }
+            drop(v);
+            let _ = share.events.send(&share::state(share));
+            None
+        } else {
+            share.refused.lock().unwrap().insert(peer);
+            Some(if page {
+                Reply::Html(403, share::message_page(&t, &alias, t.web_refused()))
+            } else {
+                Reply::Json(403, None)
+            })
+        }
+    }
+
+    fn share_page(self: &Arc<Self>, req: &http::Request, peer: IpAddr) -> Reply {
+        let t = Self::web_text(req);
+        let alias = self.config.lock().unwrap().alias.clone();
+        let Some(share) = self.share.lock().unwrap().clone() else {
+            return Reply::Html(404, share::message_page(&t, &alias, t.web_nothing()));
+        };
+        if let Some(r) = self.share_gate(&share, req, peer, true) {
+            return r;
+        }
+        if !share.confirm.load(Ordering::SeqCst) {
+            let who = share::visitor(
+                req.headers
+                    .get("user-agent")
+                    .map(String::as_str)
+                    .unwrap_or(""),
+            );
+            let mut v = share.visitors.lock().unwrap();
+            if !v.contains(&who) {
+                v.push(who);
+                drop(v);
+                let _ = share.events.send(&share::state(&share));
+            }
+        }
+        Reply::Html(
+            200,
+            share::files_page(&t, &alias, &share, req.query.get("pin").map(String::as_str)),
+        )
+    }
+
+    /// The download API of LocalSend (v2): prepare-download, download.
+    fn share_api(self: &Arc<Self>, req: &http::Request, route: &str, peer: IpAddr) -> Reply {
+        let Some(share) = self.share.lock().unwrap().clone() else {
+            return Reply::Json(404, None);
+        };
+        if let Some(id) = req.query.get("sessionId")
+            && *id != share.id
+            && route == "/download"
+        {
+            return Reply::Json(403, None);
+        }
+        match (req.method.as_str(), route) {
+            ("POST", "/prepare-download") => {
+                if let Some(r) = self.share_gate(&share, req, peer, false) {
+                    return r;
+                }
+                let files: serde_json::Map<String, Value> = (0..share.files.len())
+                    .map(|i| (i.to_string(), share.file_dto(i)))
+                    .collect();
+                Reply::Json(
+                    200,
+                    Some(
+                        json!({"info": self.my_info(None), "sessionId": share.id, "files": files}),
+                    ),
+                )
+            }
+            ("GET", "/download") => {
+                if let Some(r) = self.share_gate(&share, req, peer, false) {
+                    return r;
+                }
+                match req
+                    .query
+                    .get("fileId")
+                    .and_then(|i| i.parse::<usize>().ok())
+                    .filter(|i| *i < share.files.len())
+                {
+                    Some(i) => Reply::Download(share, i),
+                    None => Reply::Json(404, None),
+                }
+            }
+            _ => Reply::Json(404, None),
+        }
+    }
+
+    /// Ask the user (notification, window) and wait for the answer.
+    fn wait_answer(&self, ask: &Arc<Ask>) -> bool {
+        self.asks.lock().unwrap().push(ask.clone());
+        self.tell(ask.uid, ask_message(ask));
+        let answer = {
+            let guard = ask.answer.lock().unwrap();
+            let (guard, _) = ask
+                .cond
+                .wait_timeout_while(guard, ASK_TIMEOUT, |a| a.is_none())
+                .unwrap();
+            guard.unwrap_or(false)
+        };
+        self.asks.lock().unwrap().retain(|a| a.id != ask.id);
+        self.tell(
+            ask.uid,
+            json!({"op": "close", "key": format!("ask-{}", ask.id)}),
+        );
+        answer
+    }
+
+    /// The user at the computer, who receives (or the only one with an agent).
+    fn receiver(&self) -> Option<u32> {
+        active_uid().or_else(|| {
+            let agents = self.agents.lock().unwrap();
+            (agents.len() == 1).then(|| *agents.keys().next().unwrap())
+        })
     }
 
     fn prepare_upload(
@@ -562,6 +942,41 @@ impl Daemon {
         if files.is_empty() {
             return (204, None);
         }
+        // A text or a link: it arrives in a notification, nothing to accept
+        // and no file made (LocalSend sends it as the preview of one file).
+        if files.len() == 1 {
+            let f = files.values().next().unwrap();
+            if f["fileType"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("text/"))
+                && let Some(text) = f["preview"].as_str()
+                && !text.is_empty()
+                && f["size"].as_u64().unwrap_or(0) <= MAX_TEXT
+            {
+                let Some(uid) = self.receiver() else {
+                    return (403, None);
+                };
+                let text: String = text.chars().take(MAX_TEXT as usize).collect();
+                let entry = self.history.add(Entry {
+                    uid,
+                    direction: "in",
+                    state: "text",
+                    peer: &dev.alias,
+                    names: vec![],
+                    size: text.len() as u64,
+                    paths: vec![],
+                    text: Some(text.clone()),
+                });
+                self.ensure_agent(uid);
+                self.tell(
+                    uid,
+                    json!({"op": "text", "key": format!("text-{}", entry["id"]), "peer": dev.alias,
+                           "text": text, "history": entry["id"]}),
+                );
+                log!("text from {}", dev.alias);
+                return (204, None);
+            }
+        }
         let mut list = HashMap::new();
         let mut summary = Vec::new();
         let mut total = 0u64;
@@ -595,16 +1010,14 @@ impl Daemon {
                 *inc = None;
             }
         }
-        let Some(uid) = active_uid().or_else(|| {
-            let agents = self.agents.lock().unwrap();
-            (agents.len() == 1).then(|| *agents.keys().next().unwrap())
-        }) else {
+        let Some(uid) = self.receiver() else {
             log!("{} wants to send, but nobody is at the computer", dev.alias);
             return (403, None);
         };
         if self.ensure_agent(uid).is_none() {
             return (403, None);
         }
+        let names: Vec<String> = summary.iter().map(|f| f.0.clone()).collect();
         let accepted = if favorite && auto {
             true
         } else {
@@ -612,28 +1025,39 @@ impl Daemon {
                 id: self.next_id(),
                 uid,
                 peer: dev.alias.clone(),
+                fingerprint: dev.fingerprint.clone(),
+                kind: dev.kind.clone(),
                 files: summary,
+                download: false,
                 answer: Mutex::new(None),
+                favorite: AtomicBool::new(false),
                 cond: Condvar::new(),
             });
-            self.asks.lock().unwrap().push(ask.clone());
-            self.tell(uid, ask_message(&ask));
-            let answer = {
-                let guard = ask.answer.lock().unwrap();
-                let (guard, _) = ask
-                    .cond
-                    .wait_timeout_while(guard, ASK_TIMEOUT, |a| a.is_none())
-                    .unwrap();
-                guard.unwrap_or(false)
-            };
-            self.asks.lock().unwrap().retain(|a| a.id != ask.id);
-            self.tell(
-                uid,
-                json!({"op": "close", "key": format!("ask-{}", ask.id)}),
-            );
-            answer
+            let yes = self.wait_answer(&ask);
+            if yes && ask.favorite.load(Ordering::SeqCst) && !dev.fingerprint.is_empty() {
+                let _ = self.change(|c| {
+                    if !c.favorite(&dev.fingerprint) {
+                        c.favorites.push(Favorite {
+                            fingerprint: dev.fingerprint.clone(),
+                            alias: dev.alias.clone(),
+                            address: None,
+                        });
+                    }
+                });
+            }
+            yes
         };
         if !accepted {
+            self.history.add(Entry {
+                uid,
+                direction: "in",
+                state: "refused",
+                peer: &dev.alias,
+                names,
+                size: total,
+                paths: vec![],
+                text: None,
+            });
             return (403, None);
         }
         let id = random_token();
@@ -821,6 +1245,18 @@ impl Daemon {
         if state == "received" {
             log!("received {} files from {}", s.paths.len(), s.peer);
         }
+        let mut names: Vec<String> = s.files.values().map(|f| f.name.clone()).collect();
+        names.sort();
+        self.history.add(Entry {
+            uid: s.uid,
+            direction: "in",
+            state,
+            peer: &s.peer,
+            names,
+            size: s.received.load(Ordering::SeqCst),
+            paths: s.paths.clone(),
+            text: None,
+        });
         self.tell(
             s.uid,
             json!({"op": "notify", "key": format!("recv-{}", s.id), "state": state,
@@ -885,10 +1321,7 @@ impl Daemon {
             .unwrap()
             .iter()
             .filter(|a| uid == 0 || a.uid == uid)
-            .map(|a| {
-                json!({"id": a.id, "from": a.peer, "files": a.files.iter()
-                    .map(|(n, s)| json!({"name": n, "size": s})).collect::<Vec<_>>()})
-            })
+            .map(|a| ask_json(a))
             .collect();
         let mut devices: Vec<Device> = self.devices.lock().unwrap().values().cloned().collect();
         devices.sort_by_key(|a| a.alias.to_lowercase());
@@ -900,8 +1333,12 @@ impl Daemon {
             "visibility": c.visibility.now().name(),
             "until": until,
             "pin": c.pin.is_some(),
-            "favorites": c.favorites.iter().map(|f| json!({"fingerprint": f.fingerprint, "alias": f.alias})).collect::<Vec<_>>(),
+            // The PIN itself only for who may change it (the user at the computer).
+            "pinValue": if uid == 0 || Some(uid) == active_uid() { c.pin.clone() } else { None },
+            "favorites": c.favorites.iter().map(|f| json!({"fingerprint": f.fingerprint, "alias": f.alias, "address": f.address})).collect::<Vec<_>>(),
             "autoAcceptFavorites": c.auto_accept_favorites,
+            "scanSubnet": c.scan_subnet,
+            "sharing": self.share.lock().unwrap().is_some(),
             "requests": asks,
             "devices": devices.iter().map(Device::to_json).collect::<Vec<_>>(),
         })
@@ -920,7 +1357,7 @@ impl Daemon {
         Ok(json!({"ok": true}))
     }
 
-    fn find_device(&self, to: &str) -> io::Result<Device> {
+    fn find_device(self: &Arc<Self>, to: &str) -> io::Result<Device> {
         {
             let devices = self.devices.lock().unwrap();
             let lower = to.to_lowercase();
@@ -976,6 +1413,7 @@ impl Daemon {
                     uid,
                     msg["id"].as_u64(),
                     msg["accept"].as_bool().unwrap_or(false),
+                    msg["favorite"].as_bool().unwrap_or(false),
                 );
                 Ok(
                     json!({"ok": n > 0, "answered": n, "error": if n == 0 { "no request waiting" } else { "" }}),
@@ -1016,19 +1454,40 @@ impl Daemon {
             }
             "favorite-add" => {
                 self.may_change(uid)?;
-                let dev = self.find_device(msg["value"].as_str().unwrap_or(""))?;
+                let to = msg["value"].as_str().unwrap_or("").trim();
+                let dev = self.find_device(to)?;
                 if dev.fingerprint.is_empty() {
                     return Err(io::Error::other("this device has no fingerprint"));
                 }
+                // Added by its address: looked up there from now on.
+                let by_address = is_address(to);
+                let address = by_address.then(|| format!("{}:{}", dev.ip, dev.port));
                 self.change(|c| {
-                    if !c.favorite(&dev.fingerprint) {
-                        c.favorites.push(Favorite {
-                            fingerprint: dev.fingerprint.clone(),
-                            alias: dev.alias.clone(),
-                        });
-                    }
-                })
+                    c.favorites.retain(|f| f.fingerprint != dev.fingerprint);
+                    c.favorites.push(Favorite {
+                        fingerprint: dev.fingerprint.clone(),
+                        alias: dev.alias.clone(),
+                        address,
+                    });
+                })?;
+                Ok(json!({"ok": true, "device": dev.to_json()}))
             }
+            "add-device" => {
+                // A device by its address, only to see it in the list.
+                let dev = self.find_device(msg["value"].as_str().unwrap_or("").trim())?;
+                Ok(json!({"ok": true, "device": dev.to_json()}))
+            }
+            "scan-subnet" => {
+                self.may_change(uid)?;
+                let on = msg["value"].as_bool().unwrap_or(false);
+                self.change(|c| c.scan_subnet = on)
+            }
+            "history" => Ok(json!({"ok": true, "entries": self.history.of(uid)})),
+            "history-clear" => {
+                self.history.clear(uid)?;
+                Ok(json!({"ok": true}))
+            }
+            "share" => self.share_files(conn, uid, msg, fds),
             "favorite-remove" => {
                 self.may_change(uid)?;
                 let v = msg["value"].as_str().unwrap_or("").to_lowercase();
@@ -1038,6 +1497,7 @@ impl Daemon {
                     })
                 })
             }
+            "send" if msg["text"].is_string() => self.send_text(conn, uid, msg),
             "send" => self.send(conn, uid, msg, fds),
             other => Err(io::Error::other(format!("unknown command {other}"))),
         }
@@ -1066,7 +1526,7 @@ impl Daemon {
             return Err(io::Error::other("no files"));
         }
         let mut files = Vec::new();
-        for (name, fd) in names.into_iter().zip(fds) {
+        for (name, fd) in names.iter().cloned().zip(fds) {
             let f = File::from(fd);
             let meta = f.metadata()?;
             if !meta.is_file() {
@@ -1074,6 +1534,7 @@ impl Daemon {
             }
             files.push((name, meta.len(), f));
         }
+        let total: u64 = files.iter().map(|f| f.1).sum();
         let to = msg["to"].as_str().unwrap_or("");
         let dev = self.find_device(to)?;
         let key = format!("send-{}", self.next_id());
@@ -1105,11 +1566,208 @@ impl Daemon {
             self.tell(
                 uid,
                 json!({"op": "notify", "key": key, "state": state, "peer": dev.alias, "error": error,
-                       "count": msg["files"].as_array().map(|a| a.len()).unwrap_or(0),
-                       "total": 0, "done": 0}),
+                       "count": names.len(), "total": 0, "done": 0}),
             );
         }
+        if state != "pin" {
+            self.history.add(Entry {
+                uid,
+                direction: "out",
+                state,
+                peer: &dev.alias,
+                names,
+                size: total,
+                paths: msg["paths"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| p.as_str().map(String::from))
+                    .collect(),
+                text: None,
+            });
+        }
         Ok(json!({"ok": state == "sent", "state": state, "error": error, "to": dev.alias}))
+    }
+
+    /// A text or a link: one "file" whose content is also its preview, as
+    /// LocalSend sends it; most receivers show it at once (204).
+    fn send_text(self: &Arc<Self>, conn: &Conn, uid: u32, msg: &Value) -> io::Result<Value> {
+        let text = msg["text"].as_str().unwrap_or("").to_string();
+        if text.is_empty() || text.len() as u64 > MAX_TEXT {
+            return Err(io::Error::other("the text is empty or too long"));
+        }
+        let dev = self.find_device(msg["to"].as_str().unwrap_or(""))?;
+        let _ = conn.send(&json!({"event": "waiting", "done": 0, "total": text.len()}));
+        let id = "text".to_string();
+        let name = format!("{}.txt", random_token());
+        let body = json!({"info": self.my_info(None), "files": {
+            &id: {"id": id, "fileName": name, "size": text.len(), "fileType": "text/plain",
+                  "sha256": null, "preview": text}}});
+        let mut target = format!("{API}/prepare-upload");
+        if let Some(p) = msg["pin"].as_str() {
+            target.push_str(&format!("?pin={}", http::encode(p)));
+        }
+        let r = net::post_json(
+            &self.client_tls,
+            dev.ip,
+            dev.port,
+            dev.https,
+            &target,
+            Some(&body),
+            ASK_TIMEOUT + Duration::from_secs(60),
+        );
+        let state: io::Result<&str> = match r {
+            Err(e) => Err(e),
+            Ok(r) => match r.status {
+                204 => Ok("sent"),
+                401 => Ok("pin"),
+                403 => Ok("refused"),
+                409 => Ok("busy"),
+                200 => {
+                    // It wants the content too (as a file).
+                    let v: Value = serde_json::from_slice(&r.body).unwrap_or(Value::Null);
+                    match (v["sessionId"].as_str(), v["files"][&id].as_str()) {
+                        (Some(session), Some(token)) => {
+                            let target = format!(
+                                "{API}/upload?sessionId={}&fileId={}&token={}",
+                                http::encode(session),
+                                http::encode(&id),
+                                http::encode(token)
+                            );
+                            let bytes = text.as_bytes();
+                            net::exchange(
+                                &self.client_tls,
+                                dev.ip,
+                                dev.port,
+                                dev.https,
+                                &target,
+                                "text/plain",
+                                bytes.len() as u64,
+                                &mut |w| w.write_all(bytes),
+                                Duration::from_secs(30),
+                            )
+                            .map(|r| if r.status == 200 { "sent" } else { "failed" })
+                        }
+                        _ => Ok("sent"),
+                    }
+                }
+                s => Err(io::Error::other(format!("{} answered {s}", dev.alias))),
+            },
+        };
+        let (state, error) = match state {
+            Ok(s) => (s, String::new()),
+            Err(e) => ("failed", e.to_string()),
+        };
+        if msg["quiet"].as_bool() != Some(true) && state != "pin" {
+            self.ensure_agent(uid);
+            self.tell(
+                uid,
+                json!({"op": "notify", "key": format!("send-{}", self.next_id()), "state": state,
+                       "peer": dev.alias, "error": error, "count": 1, "total": 0, "done": 0, "text": true}),
+            );
+        }
+        if state != "pin" {
+            self.history.add(Entry {
+                uid,
+                direction: "out",
+                state,
+                peer: &dev.alias,
+                names: vec![],
+                size: text.len() as u64,
+                paths: vec![],
+                text: Some(text),
+            });
+        }
+        Ok(json!({"ok": state == "sent", "state": state, "error": error, "to": dev.alias}))
+    }
+
+    /// Share via link: the files stay offered while this connection (the
+    /// window, or `xshare share`) is open; it gets the downloads as events.
+    fn share_files(
+        self: &Arc<Self>,
+        conn: &Conn,
+        uid: u32,
+        msg: &Value,
+        fds: Vec<OwnedFd>,
+    ) -> io::Result<Value> {
+        let names: Vec<String> = msg["files"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|n| n.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if names.is_empty() || names.len() != fds.len() {
+            return Err(io::Error::other("no files"));
+        }
+        let mut files = Vec::new();
+        for (name, fd) in names.into_iter().zip(fds) {
+            let file = File::from(fd);
+            let meta = file.metadata()?;
+            if !meta.is_file() {
+                return Err(io::Error::other(format!("{name} is not a file")));
+            }
+            files.push(SharedFile {
+                name,
+                size: meta.len(),
+                file,
+            });
+        }
+        let pin = msg["pin"]
+            .as_str()
+            .filter(|p| config::valid_pin(p))
+            .map(String::from);
+        let new = Arc::new(Share {
+            id: random_token(),
+            uid,
+            files,
+            pin: Mutex::new(pin),
+            confirm: AtomicBool::new(msg["confirm"].as_bool().unwrap_or(true)),
+            approved: Mutex::new(HashSet::new()),
+            refused: Mutex::new(HashSet::new()),
+            downloads: AtomicU64::new(0),
+            visitors: Mutex::new(Vec::new()),
+            events: conn.clone(),
+        });
+        {
+            let mut cur = self.share.lock().unwrap();
+            if let Some(old) = cur.as_ref() {
+                // One share at a time: the newest replaces the older one.
+                old.events.shutdown();
+            }
+            *cur = Some(new.clone());
+        }
+        let port = self.config.lock().unwrap().port;
+        let urls: Vec<String> = net::local_ipv4()
+            .iter()
+            .map(|ip| format!("http://{ip}:{port}"))
+            .collect();
+        log!("sharing {} files via link", new.files.len());
+        conn.send(&json!({"ok": true, "urls": urls, "id": new.id}))?;
+        // Changes from the window until it closes.
+        while let Ok(Some((m, _))) = conn.recv() {
+            match m["op"].as_str() {
+                Some("share-pin") => {
+                    *new.pin.lock().unwrap() = m["value"]
+                        .as_str()
+                        .filter(|p| config::valid_pin(p))
+                        .map(String::from);
+                    new.approved.lock().unwrap().clear();
+                }
+                Some("share-confirm") => {
+                    new.confirm
+                        .store(m["value"].as_bool().unwrap_or(true), Ordering::SeqCst);
+                }
+                _ => {}
+            }
+        }
+        let mut cur = self.share.lock().unwrap();
+        if cur.as_ref().is_some_and(|s| Arc::ptr_eq(s, &new)) {
+            *cur = None;
+        }
+        log!("share via link ended");
+        Ok(json!({"ok": true, "state": "ended"}))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1243,9 +1901,24 @@ impl Daemon {
     }
 }
 
-fn ask_message(ask: &Ask) -> Value {
-    json!({"op": "ask", "ask": ask.id, "key": format!("ask-{}", ask.id), "peer": ask.peer,
+/// An address typed by hand ("192.168.1.40", "192.168.1.40:53317").
+fn is_address(s: &str) -> bool {
+    s.parse::<IpAddr>().is_ok() || s.parse::<std::net::SocketAddr>().is_ok()
+}
+
+fn ask_json(ask: &Ask) -> Value {
+    json!({"id": ask.id, "from": ask.peer, "fingerprint": ask.fingerprint, "deviceType": ask.kind,
+           "download": ask.download,
            "files": ask.files.iter().map(|(n, s)| json!({"name": n, "size": s})).collect::<Vec<_>>()})
+}
+
+fn ask_message(ask: &Ask) -> Value {
+    let mut v = ask_json(ask);
+    v["op"] = json!("ask");
+    v["ask"] = json!(ask.id);
+    v["key"] = json!(format!("ask-{}", ask.id));
+    v["peer"] = json!(ask.peer);
+    v
 }
 
 /// The type of a file by its extension, for the other side's icons.

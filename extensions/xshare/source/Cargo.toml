@@ -1,4 +1,4 @@
-# xshare, "Sharing" ("Condivisione") in the user interface: send files to
+# xshare, "Sharing" in the user interface: send files to
 # devices nearby and receive them, with the LocalSend protocol (v2), so the
 # LocalSend apps (Android, iPhone, macOS, Windows, Linux) talk to it too.
 # One program, several roles (docs/xshare.md):
@@ -8,8 +8,14 @@
 #   xshare agent    xshare-agent@<uid>.service, started by the daemon as the
 #                   user who is at the computer: notifications, and the files
 #                   in the user's Downloads (the daemon never opens the home)
-#   xshare send|list|status|accept|reject|visibility|name|pin|favorites
+#   xshare send|list|share|status|history|accept|reject|visibility|name|pin|favorites
 #                   the command line, for people and for tests
+#
+# The window (GTK 4, libadwaita) is the workspace member window/
+# (xshare-window): it uses this crate as a library.
+[workspace]
+members = [".", "window"]
+
 [package]
 name = "xshare"
 version = "0.1.0"

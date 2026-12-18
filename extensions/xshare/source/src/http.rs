@@ -221,6 +221,7 @@ pub fn read_all(mut body: impl Read, max: u64) -> io::Result<Vec<u8>> {
 pub fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        302 => "Found",
         204 => "No Content",
         400 => "Bad Request",
         401 => "Unauthorized",
@@ -250,6 +251,25 @@ pub fn write_response(
     w.write_all(head.as_bytes())?;
     w.write_all(body.as_bytes())?;
     w.flush()
+}
+
+/// The head of any response (HTML pages, files of a share via link).
+pub fn write_head(
+    w: &mut impl Write,
+    status: u16,
+    content_type: &str,
+    len: u64,
+    extra: &[(&str, &str)],
+) -> io::Result<()> {
+    let mut head = format!(
+        "HTTP/1.1 {status} {}\r\nConnection: close\r\nContent-Type: {content_type}\r\nContent-Length: {len}\r\nCache-Control: no-store\r\n",
+        reason(status)
+    );
+    for (k, v) in extra {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    head.push_str("\r\n");
+    w.write_all(head.as_bytes())
 }
 
 pub fn write_request_head(

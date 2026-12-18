@@ -1,0 +1,9 @@
+# "Share…" in the right-click menu of Nemo (Cinnamon). Part of the XeeonOS
+# extension xshare.
+[Nemo Action]
+Name=Share…
+Comment=Send to a device nearby
+Exec=xshare-window %F
+Icon-Name=document-send-symbolic
+Selection=notnone
+Extensions=any;
