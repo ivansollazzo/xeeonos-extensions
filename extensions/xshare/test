@@ -1,0 +1,144 @@
+# Run as root in a XeeonOS virtual machine with the extension on
+# (tools/ext/boot-check.sh of the XeeonOS repository). Fails on the first command that fails.
+#
+# The service and its user, the firewall, a GNOME session for a test user;
+# then a LocalSend v2 client made of curl (as a phone would talk to it):
+# discovery answer, hidden, accept, refuse, PIN, a damaged file, a name that
+# tries to leave Downloads; and `xshare send` to itself (files and a folder).
+# The files received must be in the test user's Downloads, owned by them,
+# created by their agent (started by the service through polkit).
+set -euo pipefail
+fail() { echo "FAIL: $*"; exit 1; }
+expect() { # <pattern> <text>: the text has a line matching the pattern
+    grep -Eq -- "$1" <<< "$2" || { printf '%s\n' "$2"; fail "expected: $1"; }
+}
+same() { # <file> <file>: same content (the system has no cmp)
+    test -f "$2" || fail "missing: $2"
+    test "$(sha256sum < "$1")" = "$(sha256sum < "$2")" || fail "different: $2"
+}
+
+command -v xshare
+systemctl is-active xshared.service
+test "$(ps -o user= -p "$(systemctl show -p MainPID --value xshared.service)")" = xshare ||
+    fail "the service does not run as xshare"
+expect '53317/tcp' "$(xctl firewall status)"
+expect '53317/udp' "$(xctl firewall status)"
+expect '^Visibility: +everyone' "$(xshare status)"
+
+# The user and its GNOME session (automatic login).
+id test >/dev/null 2>&1 || useradd --create-home --user-group test
+home=/home/test
+uid=$(id -u test)
+systemctl start --no-block graphical.target
+rm -rf /etc/gdm
+mkdir /etc/gdm
+printf '[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin=test\n' > /etc/gdm/custom.conf
+systemctl restart display-manager.service
+for _ in $(seq 240); do pgrep -u test -x gnome-shell >/dev/null && break; sleep 1; done
+pgrep -u test -x gnome-shell >/dev/null || fail "no GNOME session"
+sleep 10
+grep -q "ACTIVE_UID=$uid" /run/systemd/seats/seat0 || fail "the test user is not the one at the computer"
+
+api=https://127.0.0.1:53317/api/localsend/v2
+info='{"alias":"Test phone","version":"2.1","deviceModel":"curl","deviceType":"mobile","fingerprint":"TESTPHONE","port":53317,"protocol":"https","download":false}'
+work=$(mktemp -d)
+code() { curl -sk -o /dev/null -w '%{http_code}' -X POST "$@"; }
+files() { # <name> <size> <sha256>: the body of prepare-upload for one file
+    printf '{"info":%s,"files":{"f1":{"id":"f1","fileName":"%s","size":%s,"fileType":"application/octet-stream","sha256":"%s"}}}' \
+        "$info" "$1" "$2" "$3"
+}
+wait_request() { # a request is waiting for an answer
+    for _ in $(seq 100); do xshare status | grep -q '^Request' && return 0; sleep 0.2; done
+    xshare status; fail "no request waiting"
+}
+prepare() { # <query> <body> <answer accept|reject>: prepare-upload answered by the user
+    curl -sk -o "$work/prep" -w '%{http_code}' -X POST "$api/prepare-upload$1" -d "$2" > "$work/code" &
+    wait_request
+    xshare "$3"
+    wait
+}
+
+# Discovery: the answer to a device that announces itself.
+reg=$(curl -sk -X POST "$api/register" -d "$info")
+echo "register: $reg"
+test "$(jq -r .protocol <<< "$reg")" = https
+test "$(jq -r .deviceType <<< "$reg")" = desktop
+test "$(jq -r .fingerprint <<< "$reg")" = "$(xshare status | sed -n 's/^Fingerprint: *//p')"
+
+# Hidden: nobody may send.
+xshare visibility off
+dd if=/dev/urandom of="$work/photo.jpg" bs=1k count=3000 status=none
+size=$(stat -c %s "$work/photo.jpg")
+sum=$(sha256sum "$work/photo.jpg" | cut -d' ' -f1)
+test "$(code "$api/prepare-upload" -d "$(files photo.jpg "$size" "$sum")")" = 403 || fail "hidden, yet asked"
+xshare visibility everyone
+
+# Accepted: the file arrives in Downloads, the user's own.
+prepare "" "$(files photo.jpg "$size" "$sum")" accept
+test "$(cat "$work/code")" = 200 || fail "prepare-upload: $(cat "$work/code")"
+sid=$(jq -r .sessionId "$work/prep")
+token=$(jq -r .files.f1 "$work/prep")
+systemctl is-active "xshare-agent@$uid.service" || fail "the agent of the user was not started"
+test "$(code "$api/upload?sessionId=$sid&fileId=f1&token=wrong" --data-binary @"$work/photo.jpg")" = 403
+test "$(code "$api/upload?sessionId=$sid&fileId=f1&token=$token" --data-binary @"$work/photo.jpg")" = 200
+# shellcheck disable=SC1091
+downloads=$(HOME=$home; . "$home/.config/user-dirs.dirs" 2>/dev/null || true; echo "${XDG_DOWNLOAD_DIR:-$home/Downloads}")
+echo "downloads: $downloads"
+same "$work/photo.jpg" "$downloads/photo.jpg"
+test "$(stat -c %U "$downloads/photo.jpg")" = test
+
+# The same name again: a new file next to it, never over it.
+prepare "" "$(files photo.jpg "$size" "$sum")" accept
+sid=$(jq -r .sessionId "$work/prep"); token=$(jq -r .files.f1 "$work/prep")
+test "$(code "$api/upload?sessionId=$sid&fileId=f1&token=$token" --data-binary @"$work/photo.jpg")" = 200
+same "$work/photo.jpg" "$downloads/photo (2).jpg"
+
+# A name that tries to leave Downloads stays inside it.
+echo secret > "$work/note.txt"
+nsize=$(stat -c %s "$work/note.txt"); nsum=$(sha256sum "$work/note.txt" | cut -d' ' -f1)
+prepare "" "$(files ../../../etc/evil.txt "$nsize" "$nsum")" accept
+sid=$(jq -r .sessionId "$work/prep"); token=$(jq -r .files.f1 "$work/prep")
+test "$(code "$api/upload?sessionId=$sid&fileId=f1&token=$token" --data-binary @"$work/note.txt")" = 200
+test ! -e /etc/evil.txt && test ! -e "$home/etc/evil.txt"
+same "$work/note.txt" "$downloads/etc/evil.txt"
+
+# A damaged file (checksum differs) is refused and not kept.
+prepare "" "$(files damaged.bin "$nsize" "0000")" accept
+sid=$(jq -r .sessionId "$work/prep"); token=$(jq -r .files.f1 "$work/prep")
+test "$(code "$api/upload?sessionId=$sid&fileId=f1&token=$token" --data-binary @"$work/note.txt")" = 422
+test ! -e "$downloads/damaged.bin" || fail "the damaged file was kept"
+
+# Declined.
+prepare "" "$(files declined.bin "$nsize" "$nsum")" reject
+test "$(cat "$work/code")" = 403 || fail "declined: $(cat "$work/code")"
+
+# PIN: without it or wrong, 401; with it, asked as usual.
+xshare pin 4815
+test "$(code "$api/prepare-upload" -d "$(files pin.txt "$nsize" "$nsum")")" = 401
+test "$(code "$api/prepare-upload?pin=1111" -d "$(files pin.txt "$nsize" "$nsum")")" = 401
+prepare "?pin=4815" "$(files pin.txt "$nsize" "$nsum")" accept
+test "$(cat "$work/code")" = 200
+sid=$(jq -r .sessionId "$work/prep")
+test "$(code "$api/cancel?sessionId=$sid")" = 200
+xshare pin off
+
+# xshare send to itself: two files and a folder, the user accepts.
+mkdir -p "$work/album/sub"
+echo one > "$work/album/a.txt"
+echo two > "$work/album/sub/b.txt"
+(xshare send 127.0.0.1 "$work/note.txt" "$work/album" --quiet > "$work/send" 2>&1; echo "exit $?" >> "$work/send") &
+wait_request
+xshare accept
+wait
+cat "$work/send"
+expect '^exit 0' "$(cat "$work/send")"
+same "$work/note.txt" "$downloads/note.txt"
+same "$work/album/a.txt" "$downloads/album/a.txt"
+same "$work/album/sub/b.txt" "$downloads/album/sub/b.txt"
+
+# The notifications reached GNOME (no error from the agent).
+log=$(journalctl -b -u "xshare-agent@$uid.service" -u xshared.service --no-pager -o cat)
+echo "$log" | tail -20
+if grep -q '^notification:' <<< "$log"; then fail "a notification failed"; fi
+expect 'received .* from Test phone' "$log"
+echo "xshare: all good"

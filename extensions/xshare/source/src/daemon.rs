@@ -1,0 +1,1296 @@
+//! The system service (xshared.service, user xshare): discovery, the HTTPS
+//! server that receives, the transfers this device sends, and the local
+//! socket of the agents and of the command line. It never opens a file in a
+//! home: the agent of the user (xshare-agent@<uid>.service) opens them and
+//! passes the descriptors.
+
+use crate::config::{self, Config, Favorite, Visibility};
+use crate::ipc::{self, Conn, Listener};
+use crate::net;
+use crate::proto::{self, API, Device};
+use crate::tls::{self, Identity};
+use crate::{http, log};
+use rustls::{ClientConfig, ServerConfig, ServerConnection, StreamOwned};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{self, BufReader, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
+use std::os::fd::OwnedFd;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// How long a question waits for an answer before it counts as "no".
+const ASK_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long an accepted transfer may stay idle.
+const SESSION_IDLE: u64 = 300;
+/// Connections served at the same time.
+const MAX_CONNECTIONS: usize = 64;
+/// A progress notification at most this often.
+const PROGRESS_EVERY: Duration = Duration::from_millis(700);
+
+type Reply = (Value, Vec<OwnedFd>);
+
+/// The agent of one user: its connection and the requests that wait for an answer.
+struct Agent {
+    conn: Conn,
+    waiting: Mutex<HashMap<u64, mpsc::Sender<Reply>>>,
+}
+
+/// A question to the user: may this device send these files?
+struct Ask {
+    id: u64,
+    uid: u32,
+    peer: String,
+    files: Vec<(String, u64)>,
+    answer: Mutex<Option<bool>>,
+    cond: Condvar,
+}
+
+struct InFile {
+    name: String,
+    size: u64,
+    sha256: Option<String>,
+    token: String,
+    done: bool,
+}
+
+/// The transfer being received (one at a time, as LocalSend does).
+struct Incoming {
+    id: String,
+    ip: IpAddr,
+    uid: u32,
+    peer: String,
+    files: HashMap<String, InFile>,
+    total: u64,
+    received: Arc<AtomicU64>,
+    paths: Vec<String>,
+    last: u64,
+    cancel: Arc<AtomicBool>,
+}
+
+pub struct Daemon {
+    dir: PathBuf,
+    id: Identity,
+    server_tls: Arc<ServerConfig>,
+    client_tls: Arc<ClientConfig>,
+    config: Mutex<Config>,
+    devices: Mutex<HashMap<String, Device>>,
+    agents: Mutex<HashMap<u32, Arc<Agent>>>,
+    asks: Mutex<Vec<Arc<Ask>>>,
+    incoming: Mutex<Option<Incoming>>,
+    cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    next: AtomicU64,
+    scanning_until: AtomicU64,
+    connections: AtomicUsize,
+}
+
+fn random_token() -> String {
+    let mut buf = [0u8; 16];
+    if File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut buf))
+        .is_err()
+    {
+        let t = Instant::now().elapsed().as_nanos() ^ config::now() as u128;
+        buf.copy_from_slice(&t.to_le_bytes());
+    }
+    tls::hex(&buf).to_lowercase()
+}
+
+/// The user at the computer: the active session of seat0 (logind).
+fn active_uid() -> Option<u32> {
+    let text = std::fs::read_to_string("/run/systemd/seats/seat0").ok()?;
+    text.lines()
+        .find_map(|l| l.strip_prefix("ACTIVE_UID="))
+        .and_then(|v| v.trim().parse().ok())
+}
+
+pub fn run() -> io::Result<()> {
+    let dir = PathBuf::from(
+        std::env::var("STATE_DIRECTORY").unwrap_or_else(|_| "/var/lib/xshare".to_string()),
+    );
+    std::fs::create_dir_all(&dir)?;
+    let id = tls::identity(&dir)?;
+    let config = Config::load(&dir);
+    let port = config.port;
+    let d = Arc::new(Daemon {
+        server_tls: tls::server_config(&id)?,
+        client_tls: tls::client_config(),
+        dir,
+        id,
+        config: Mutex::new(config),
+        devices: Mutex::new(HashMap::new()),
+        agents: Mutex::new(HashMap::new()),
+        asks: Mutex::new(Vec::new()),
+        incoming: Mutex::new(None),
+        cancels: Mutex::new(HashMap::new()),
+        next: AtomicU64::new(1),
+        scanning_until: AtomicU64::new(0),
+        connections: AtomicUsize::new(0),
+    });
+    log!(
+        "xshare daemon: {} ({}), port {port}",
+        d.config.lock().unwrap().alias,
+        d.id.fingerprint
+    );
+
+    let listener = Listener::bind(ipc::SOCKET)?;
+    let tcp = TcpListener::bind(("::", port)).or_else(|_| TcpListener::bind(("0.0.0.0", port)))?;
+    let udp = net::multicast_listener(port)?;
+    let group = Ipv4Addr::from(proto::MULTICAST);
+    net::join_everywhere(&udp, group);
+
+    {
+        let d = d.clone();
+        thread::spawn(move || d.discovery(udp, group));
+    }
+    {
+        let d = d.clone();
+        thread::spawn(move || {
+            for stream in tcp.incoming().flatten() {
+                if d.connections.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+                    continue;
+                }
+                d.connections.fetch_add(1, Ordering::SeqCst);
+                let d = d.clone();
+                thread::spawn(move || {
+                    if let Err(e) = d.serve(stream)
+                        && e.kind() != io::ErrorKind::UnexpectedEof
+                    {
+                        log!("connection: {e}");
+                    }
+                    d.connections.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+    }
+    // Say we are here (when anyone may send to us), and keep doing it from
+    // time to time for devices that came later.
+    {
+        let d = d.clone();
+        thread::spawn(move || {
+            loop {
+                if d.config.lock().unwrap().visibility.open() {
+                    d.announce();
+                }
+                thread::sleep(Duration::from_secs(120));
+            }
+        });
+    }
+    notify_ready();
+    loop {
+        let conn = listener.accept()?;
+        let d = d.clone();
+        thread::spawn(move || d.local(conn));
+    }
+}
+
+/// Tell systemd we are ready (Type=notify), without libsystemd.
+fn notify_ready() {
+    if let Ok(path) = std::env::var("NOTIFY_SOCKET")
+        && let Ok(s) = std::os::unix::net::UnixDatagram::unbound()
+    {
+        let _ = s.send_to(b"READY=1", path);
+    }
+}
+
+impl Daemon {
+    fn next_id(&self) -> u64 {
+        self.next.fetch_add(1, Ordering::SeqCst)
+    }
+
+    fn my_info(&self, announce: Option<bool>) -> Value {
+        let c = self.config.lock().unwrap();
+        proto::info(&c.alias, &self.id.fingerprint, c.port, announce)
+    }
+
+    fn device_key(d: &Device) -> String {
+        if d.fingerprint.is_empty() {
+            format!("{}:{}", d.ip, d.port)
+        } else {
+            d.fingerprint.clone()
+        }
+    }
+
+    fn remember(&self, d: Device) {
+        if d.fingerprint == self.id.fingerprint {
+            return;
+        }
+        self.devices
+            .lock()
+            .unwrap()
+            .insert(Daemon::device_key(&d), d);
+    }
+
+    // ---- discovery -------------------------------------------------------
+
+    fn announce(&self) {
+        let port = self.config.lock().unwrap().port;
+        let data = self.my_info(Some(true)).to_string();
+        net::multicast_send(Ipv4Addr::from(proto::MULTICAST), port, data.as_bytes());
+    }
+
+    fn discovery(self: Arc<Self>, udp: std::net::UdpSocket, group: Ipv4Addr) {
+        let _ = udp.set_read_timeout(Some(Duration::from_secs(30)));
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut joined = Instant::now();
+        loop {
+            if joined.elapsed() > Duration::from_secs(30) {
+                net::join_everywhere(&udp, group);
+                joined = Instant::now();
+            }
+            let Ok((n, from)) = udp.recv_from(&mut buf) else {
+                continue;
+            };
+            let Ok(v) = serde_json::from_slice::<Value>(&buf[..n]) else {
+                continue;
+            };
+            if v["fingerprint"].as_str() == Some(self.id.fingerprint.as_str()) {
+                continue;
+            }
+            let port = self.config.lock().unwrap().port;
+            let Some(dev) = Device::from_info(&v, from.ip().to_canonical(), port, config::now())
+            else {
+                continue;
+            };
+            self.remember(dev.clone());
+            let visible = self.config.lock().unwrap().visibility.open()
+                || self.scanning_until.load(Ordering::SeqCst) > config::now();
+            if v["announce"].as_bool() == Some(true) && visible {
+                let d = self.clone();
+                thread::spawn(move || d.answer_announce(dev, port));
+            }
+        }
+    }
+
+    /// Answer an announcement with /register (HTTP), or by multicast if that fails.
+    fn answer_announce(&self, dev: Device, port: u16) {
+        let info = self.my_info(None);
+        let r = net::post_json(
+            &self.client_tls,
+            dev.ip,
+            dev.port,
+            dev.https,
+            &format!("{API}/register"),
+            Some(&info),
+            Duration::from_secs(5),
+        );
+        if r.is_err() {
+            let data = self.my_info(Some(false)).to_string();
+            net::multicast_send(Ipv4Addr::from(proto::MULTICAST), port, data.as_bytes());
+        }
+    }
+
+    /// Ask a device for its information directly (an address typed by hand).
+    fn register_at(&self, ip: IpAddr, port: u16) -> io::Result<Device> {
+        let info = self.my_info(None);
+        let mut last = io::Error::other("no answer");
+        for https in [true, false] {
+            match net::post_json(
+                &self.client_tls,
+                ip,
+                port,
+                https,
+                &format!("{API}/register"),
+                Some(&info),
+                Duration::from_secs(5),
+            ) {
+                Ok(r) if r.status == 200 => {
+                    let v: Value = serde_json::from_slice(&r.body).unwrap_or(Value::Null);
+                    let mut dev = Device::from_info(&v, ip, port, config::now())
+                        .ok_or_else(|| io::Error::other("not a LocalSend device"))?;
+                    dev.port = port;
+                    dev.https = https;
+                    if let Some(fp) = r.fingerprint {
+                        dev.fingerprint = fp;
+                    }
+                    self.remember(dev.clone());
+                    return Ok(dev);
+                }
+                Ok(r) => last = io::Error::other(format!("answered {}", r.status)),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+
+    fn scan(&self, wait: Duration) -> Vec<Device> {
+        let start = config::now();
+        self.scanning_until
+            .store(start + wait.as_secs() + 30, Ordering::SeqCst);
+        self.announce();
+        thread::sleep(wait / 2);
+        self.announce();
+        thread::sleep(wait / 2);
+        let mut list: Vec<Device> = self
+            .devices
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|d| d.seen + 1 >= start)
+            .cloned()
+            .collect();
+        list.sort_by_key(|a| a.alias.to_lowercase());
+        list
+    }
+
+    // ---- agents ----------------------------------------------------------
+
+    fn agent(&self, uid: u32) -> Option<Arc<Agent>> {
+        self.agents.lock().unwrap().get(&uid).cloned()
+    }
+
+    /// The agent of a user, started if it is not running (its own system
+    /// service, xshare-agent@<uid>.service; polkit lets the user xshare
+    /// start only that).
+    fn ensure_agent(&self, uid: u32) -> Option<Arc<Agent>> {
+        if let Some(a) = self.agent(uid) {
+            return Some(a);
+        }
+        let unit = format!("xshare-agent@{uid}.service");
+        let _ = std::process::Command::new("systemctl")
+            .args(["start", "--no-block", "--no-ask-password", &unit])
+            .status();
+        for _ in 0..100 {
+            thread::sleep(Duration::from_millis(150));
+            if let Some(a) = self.agent(uid) {
+                return Some(a);
+            }
+        }
+        log!("no agent for user {uid} ({unit})");
+        None
+    }
+
+    fn tell(&self, uid: u32, msg: Value) {
+        if let Some(a) = self.agent(uid) {
+            let _ = a.conn.send(&msg);
+        }
+    }
+
+    fn request(&self, agent: &Agent, mut msg: Value, timeout: Duration) -> io::Result<Reply> {
+        let id = self.next_id();
+        msg["id"] = json!(id);
+        let (tx, rx) = mpsc::channel();
+        agent.waiting.lock().unwrap().insert(id, tx);
+        let sent = agent.conn.send(&msg);
+        let r = sent.and_then(|_| {
+            rx.recv_timeout(timeout)
+                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "agent did not answer"))
+        });
+        agent.waiting.lock().unwrap().remove(&id);
+        r
+    }
+
+    fn run_agent(self: &Arc<Self>, conn: Conn, uid: u32) {
+        let agent = Arc::new(Agent {
+            conn: conn.clone(),
+            waiting: Mutex::new(HashMap::new()),
+        });
+        if let Some(old) = self.agents.lock().unwrap().insert(uid, agent.clone()) {
+            old.conn.shutdown();
+        }
+        log!("agent of user {uid} connected");
+        // Questions that were waiting for this user's agent.
+        for ask in self.asks.lock().unwrap().iter().filter(|a| a.uid == uid) {
+            let _ = conn.send(&ask_message(ask));
+        }
+        while let Ok(Some((msg, fds))) = conn.recv() {
+            if let Some(id) = msg["reply"].as_u64() {
+                if let Some(tx) = agent.waiting.lock().unwrap().remove(&id) {
+                    let _ = tx.send((msg, fds));
+                }
+                continue;
+            }
+            match msg["op"].as_str() {
+                Some("respond") => {
+                    let accept = msg["accept"].as_bool().unwrap_or(false);
+                    self.respond(uid, msg["ask"].as_u64(), accept);
+                }
+                Some("cancel") => {
+                    if let Some(key) = msg["key"].as_str() {
+                        self.cancel(key);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut agents = self.agents.lock().unwrap();
+        if agents.get(&uid).is_some_and(|a| Arc::ptr_eq(a, &agent)) {
+            agents.remove(&uid);
+        }
+        log!("agent of user {uid} gone");
+    }
+
+    fn cancel(&self, key: &str) {
+        if let Some(flag) = self.cancels.lock().unwrap().get(key) {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// An answer to a question: from the notification or the command line.
+    /// Only the user who was asked (or root) answers it.
+    fn respond(&self, uid: u32, ask: Option<u64>, accept: bool) -> usize {
+        let asks = self.asks.lock().unwrap();
+        let mut n = 0;
+        for a in asks.iter() {
+            if (uid == 0 || a.uid == uid) && ask.is_none_or(|id| id == a.id) {
+                let mut answer = a.answer.lock().unwrap();
+                if answer.is_none() {
+                    *answer = Some(accept);
+                    a.cond.notify_all();
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
+    // ---- the HTTPS server (receiving) ------------------------------------
+
+    fn serve(self: &Arc<Self>, tcp: TcpStream) -> io::Result<()> {
+        let peer = tcp.peer_addr()?.ip().to_canonical();
+        tcp.set_read_timeout(Some(Duration::from_secs(60)))?;
+        tcp.set_write_timeout(Some(Duration::from_secs(60)))?;
+        let conn = ServerConnection::new(self.server_tls.clone()).map_err(io::Error::other)?;
+        let stream = StreamOwned::new(conn, tcp);
+        let mut reader = BufReader::with_capacity(256 * 1024, stream);
+        let req = http::read_request(&mut reader)?;
+        let (status, body) = self.route(&req, &mut reader, peer);
+        let stream = reader.get_mut();
+        http::write_response(stream, status, body.as_ref())?;
+        stream.conn.send_close_notify();
+        let _ = stream.flush();
+        Ok(())
+    }
+
+    fn route<R: io::BufRead>(
+        self: &Arc<Self>,
+        req: &http::Request,
+        reader: &mut R,
+        peer: IpAddr,
+    ) -> (u16, Option<Value>) {
+        let route = req.path.strip_prefix(API).unwrap_or("");
+        let len = req.body_len();
+        let chunked = req.chunked();
+        match (req.method.as_str(), route) {
+            ("POST", "/register") => {
+                let body = http::read_all(http::Body::new(reader, len, chunked), http::MAX_JSON);
+                let port = self.config.lock().unwrap().port;
+                if let Some(dev) = body
+                    .ok()
+                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                    .and_then(|v| Device::from_info(&v, peer, port, config::now()))
+                {
+                    self.remember(dev);
+                }
+                (200, Some(self.my_info(None)))
+            }
+            ("GET", "/info") => (200, Some(self.my_info(None))),
+            ("POST", "/prepare-upload") => {
+                match http::read_all(http::Body::new(reader, len, chunked), http::MAX_JSON)
+                    .ok()
+                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                {
+                    Some(v) => self.prepare_upload(&v, req.query.get("pin"), peer),
+                    None => (400, None),
+                }
+            }
+            ("POST", "/upload") => {
+                let q = |k: &str| req.query.get(k).cloned().unwrap_or_default();
+                let body = http::Body::new(reader, len, chunked);
+                (
+                    self.upload(&q("sessionId"), &q("fileId"), &q("token"), peer, body),
+                    None,
+                )
+            }
+            ("POST", "/cancel") => {
+                let id = req.query.get("sessionId").cloned().unwrap_or_default();
+                self.cancel_incoming(&id, peer);
+                (200, None)
+            }
+            _ => (404, None),
+        }
+    }
+
+    fn prepare_upload(
+        self: &Arc<Self>,
+        v: &Value,
+        pin: Option<&String>,
+        peer: IpAddr,
+    ) -> (u16, Option<Value>) {
+        let (visible, port, cfg_pin, auto) = {
+            let c = self.config.lock().unwrap();
+            (
+                c.visibility.open(),
+                c.port,
+                c.pin.clone(),
+                c.auto_accept_favorites,
+            )
+        };
+        if !visible {
+            return (403, None);
+        }
+        let Some(mut dev) = Device::from_info(&v["info"], peer, port, config::now()) else {
+            return (400, None);
+        };
+        // In HTTPS the fingerprint a sender claims is not proven (it has no
+        // client certificate); a favorite is trusted by what it claims only
+        // together with the address it was last seen at.
+        let favorite = self.config.lock().unwrap().favorite(&dev.fingerprint)
+            && self
+                .devices
+                .lock()
+                .unwrap()
+                .get(&dev.fingerprint)
+                .is_some_and(|d| d.ip == peer);
+        dev.seen = config::now();
+        self.remember(dev.clone());
+        if let Some(p) = &cfg_pin
+            && !(favorite && auto)
+            && pin != Some(p)
+        {
+            return (401, None);
+        }
+        let Some(files) = v["files"].as_object() else {
+            return (400, None);
+        };
+        if files.is_empty() {
+            return (204, None);
+        }
+        let mut list = HashMap::new();
+        let mut summary = Vec::new();
+        let mut total = 0u64;
+        for (key, f) in files {
+            let id = f["id"].as_str().unwrap_or(key).to_string();
+            let name = f["fileName"].as_str().unwrap_or("file").to_string();
+            let size = f["size"].as_u64().unwrap_or(0);
+            total = total.saturating_add(size);
+            summary.push((name.clone(), size));
+            list.insert(
+                id,
+                InFile {
+                    name,
+                    size,
+                    sha256: f["sha256"].as_str().map(|s| s.to_lowercase()),
+                    token: random_token(),
+                    done: false,
+                },
+            );
+        }
+        {
+            let mut inc = self.incoming.lock().unwrap();
+            if let Some(cur) = inc.as_ref() {
+                if config::now().saturating_sub(cur.last) < SESSION_IDLE {
+                    return (409, None);
+                }
+                self.cancels
+                    .lock()
+                    .unwrap()
+                    .remove(&format!("recv-{}", cur.id));
+                *inc = None;
+            }
+        }
+        let Some(uid) = active_uid().or_else(|| {
+            let agents = self.agents.lock().unwrap();
+            (agents.len() == 1).then(|| *agents.keys().next().unwrap())
+        }) else {
+            log!("{} wants to send, but nobody is at the computer", dev.alias);
+            return (403, None);
+        };
+        if self.ensure_agent(uid).is_none() {
+            return (403, None);
+        }
+        let accepted = if favorite && auto {
+            true
+        } else {
+            let ask = Arc::new(Ask {
+                id: self.next_id(),
+                uid,
+                peer: dev.alias.clone(),
+                files: summary,
+                answer: Mutex::new(None),
+                cond: Condvar::new(),
+            });
+            self.asks.lock().unwrap().push(ask.clone());
+            self.tell(uid, ask_message(&ask));
+            let answer = {
+                let guard = ask.answer.lock().unwrap();
+                let (guard, _) = ask
+                    .cond
+                    .wait_timeout_while(guard, ASK_TIMEOUT, |a| a.is_none())
+                    .unwrap();
+                guard.unwrap_or(false)
+            };
+            self.asks.lock().unwrap().retain(|a| a.id != ask.id);
+            self.tell(
+                uid,
+                json!({"op": "close", "key": format!("ask-{}", ask.id)}),
+            );
+            answer
+        };
+        if !accepted {
+            return (403, None);
+        }
+        let id = random_token();
+        let tokens: serde_json::Map<String, Value> = list
+            .iter()
+            .map(|(k, f)| (k.clone(), json!(f.token)))
+            .collect();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancels
+            .lock()
+            .unwrap()
+            .insert(format!("recv-{id}"), cancel.clone());
+        let count = list.len();
+        *self.incoming.lock().unwrap() = Some(Incoming {
+            id: id.clone(),
+            ip: peer,
+            uid,
+            peer: dev.alias.clone(),
+            files: list,
+            total,
+            received: Arc::new(AtomicU64::new(0)),
+            paths: Vec::new(),
+            last: config::now(),
+            cancel,
+        });
+        self.tell(
+            uid,
+            json!({"op": "notify", "key": format!("recv-{id}"), "state": "receiving",
+                   "peer": dev.alias, "count": count, "done": 0, "total": total, "index": 0}),
+        );
+        (200, Some(json!({"sessionId": id, "files": tokens})))
+    }
+
+    fn upload(
+        self: &Arc<Self>,
+        session: &str,
+        file: &str,
+        token: &str,
+        peer: IpAddr,
+        mut body: impl Read,
+    ) -> u16 {
+        let (uid, name, size, sha, received, total, peer_alias, cancel, count, index) = {
+            let mut inc = self.incoming.lock().unwrap();
+            let Some(s) = inc.as_mut().filter(|s| s.id == session) else {
+                return 403;
+            };
+            if s.ip != peer {
+                return 403;
+            }
+            let index = s.files.values().filter(|f| f.done).count();
+            let Some(f) = s.files.get(file).filter(|f| f.token == token && !f.done) else {
+                return 403;
+            };
+            s.last = config::now();
+            (
+                s.uid,
+                f.name.clone(),
+                f.size,
+                f.sha256.clone(),
+                s.received.clone(),
+                s.total,
+                s.peer.clone(),
+                s.cancel.clone(),
+                s.files.len(),
+                index,
+            )
+        };
+        let Some(agent) = self.agent(uid) else {
+            return 500;
+        };
+        let Ok((reply, mut fds)) = self.request(
+            &agent,
+            json!({"op": "open", "name": name}),
+            Duration::from_secs(20),
+        ) else {
+            return 500;
+        };
+        let (Some(path), Some(fd)) = (reply["path"].as_str().map(String::from), fds.pop()) else {
+            log!("agent could not create {name}: {}", reply["error"]);
+            return 500;
+        };
+        let mut out = File::from(fd);
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut written = 0u64;
+        let mut last = Instant::now();
+        let key = format!("recv-{session}");
+        let result: io::Result<()> = loop {
+            if cancel.load(Ordering::SeqCst) {
+                break Err(io::Error::other("cancelled"));
+            }
+            let n = match body.read(&mut buf) {
+                Ok(0) => break Ok(()),
+                Ok(n) => n,
+                Err(e) => break Err(e),
+            };
+            if written + n as u64 > size {
+                break Err(io::Error::other("more data than announced"));
+            }
+            if let Err(e) = out.write_all(&buf[..n]) {
+                break Err(e);
+            }
+            if sha.is_some() {
+                hasher.update(&buf[..n]);
+            }
+            written += n as u64;
+            let done = received.fetch_add(n as u64, Ordering::SeqCst) + n as u64;
+            if last.elapsed() >= PROGRESS_EVERY {
+                last = Instant::now();
+                if let Some(s) = self.incoming.lock().unwrap().as_mut() {
+                    s.last = config::now();
+                }
+                self.tell(
+                    uid,
+                    json!({"op": "notify", "key": key, "state": "receiving", "peer": peer_alias,
+                           "count": count, "done": done, "total": total, "index": index}),
+                );
+            }
+        };
+        let ok_size = written == size;
+        let ok_hash = sha
+            .as_ref()
+            .is_none_or(|h| *h == tls::hex(&hasher.finalize()).to_lowercase());
+        drop(out);
+        if result.is_err() || !ok_size || !ok_hash {
+            let _ = agent.conn.send(&json!({"op": "remove", "path": path}));
+            received.fetch_sub(written, Ordering::SeqCst);
+            if cancel.load(Ordering::SeqCst) {
+                self.finish_incoming(session, "cancelled");
+                return 500;
+            }
+            let code = if !ok_hash && result.is_ok() && ok_size {
+                log!("receiving {name}: checksum does not match");
+                422
+            } else {
+                if let Err(e) = &result {
+                    log!("receiving {name}: {e}");
+                }
+                500
+            };
+            // A broken file ends its own transfer, never the whole session:
+            // the others still arrive, and the session closes with the last one.
+            self.file_done(session, file, None);
+            return code;
+        }
+        self.file_done(session, file, Some(path));
+        200
+    }
+
+    /// Marks a file finished (`path` when it was saved) and closes the
+    /// session once every file is finished.
+    fn file_done(&self, session: &str, file: &str, path: Option<String>) {
+        let (all_done, saved) = {
+            let mut inc = self.incoming.lock().unwrap();
+            let Some(s) = inc.as_mut().filter(|s| s.id == session) else {
+                return;
+            };
+            if let Some(f) = s.files.get_mut(file) {
+                f.done = true;
+            }
+            s.paths.extend(path);
+            s.last = config::now();
+            (s.files.values().all(|f| f.done), !s.paths.is_empty())
+        };
+        if all_done {
+            self.finish_incoming(session, if saved { "received" } else { "failed" });
+        }
+    }
+
+    fn finish_incoming(&self, session: &str, state: &str) {
+        let Some(s) = ({
+            let mut inc = self.incoming.lock().unwrap();
+            if inc.as_ref().is_some_and(|s| s.id == session) {
+                inc.take()
+            } else {
+                None
+            }
+        }) else {
+            return;
+        };
+        self.cancels
+            .lock()
+            .unwrap()
+            .remove(&format!("recv-{}", s.id));
+        if state == "received" {
+            log!("received {} files from {}", s.paths.len(), s.peer);
+        }
+        self.tell(
+            s.uid,
+            json!({"op": "notify", "key": format!("recv-{}", s.id), "state": state,
+                   "peer": s.peer, "count": s.files.len(), "done": s.received.load(Ordering::SeqCst),
+                   "total": s.total, "paths": s.paths}),
+        );
+    }
+
+    fn cancel_incoming(&self, session: &str, peer: IpAddr) {
+        let ok = self
+            .incoming
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|s| s.id == session && s.ip == peer);
+        if ok {
+            self.cancel(&format!("recv-{session}"));
+            self.finish_incoming(session, "cancelled");
+        }
+    }
+
+    // ---- the local socket (agents and command line) ----------------------
+
+    fn local(self: Arc<Self>, conn: Conn) {
+        let Ok(uid) = conn.peer_uid() else {
+            return;
+        };
+        let Ok(Some((msg, fds))) = conn.recv() else {
+            return;
+        };
+        if msg["hello"].as_str() == Some("agent") {
+            self.run_agent(conn, uid);
+            return;
+        }
+        let answer = match self.command(&conn, uid, &msg, fds) {
+            Ok(v) => v,
+            Err(e) => json!({"ok": false, "error": e.to_string()}),
+        };
+        let _ = conn.send(&answer);
+    }
+
+    fn may_change(&self, uid: u32) -> io::Result<()> {
+        if uid == 0 || Some(uid) == active_uid() {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "only the user at the computer (or root) can change the settings",
+            ))
+        }
+    }
+
+    fn status(&self, uid: u32) -> Value {
+        let c = self.config.lock().unwrap();
+        let until = match c.visibility.now() {
+            Visibility::Temporary(u) => Some(u),
+            _ => None,
+        };
+        let asks: Vec<Value> = self
+            .asks
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|a| uid == 0 || a.uid == uid)
+            .map(|a| {
+                json!({"id": a.id, "from": a.peer, "files": a.files.iter()
+                    .map(|(n, s)| json!({"name": n, "size": s})).collect::<Vec<_>>()})
+            })
+            .collect();
+        let mut devices: Vec<Device> = self.devices.lock().unwrap().values().cloned().collect();
+        devices.sort_by_key(|a| a.alias.to_lowercase());
+        json!({
+            "ok": true,
+            "alias": c.alias,
+            "fingerprint": self.id.fingerprint,
+            "port": c.port,
+            "visibility": c.visibility.now().name(),
+            "until": until,
+            "pin": c.pin.is_some(),
+            "favorites": c.favorites.iter().map(|f| json!({"fingerprint": f.fingerprint, "alias": f.alias})).collect::<Vec<_>>(),
+            "autoAcceptFavorites": c.auto_accept_favorites,
+            "requests": asks,
+            "devices": devices.iter().map(Device::to_json).collect::<Vec<_>>(),
+        })
+    }
+
+    fn change(&self, f: impl FnOnce(&mut Config)) -> io::Result<Value> {
+        let mut c = self.config.lock().unwrap();
+        let was_open = c.visibility.open();
+        f(&mut c);
+        c.save(&self.dir)?;
+        let open = c.visibility.open();
+        drop(c);
+        if open && !was_open {
+            self.announce();
+        }
+        Ok(json!({"ok": true}))
+    }
+
+    fn find_device(&self, to: &str) -> io::Result<Device> {
+        {
+            let devices = self.devices.lock().unwrap();
+            let lower = to.to_lowercase();
+            let found: Vec<&Device> = devices
+                .values()
+                .filter(|d| d.fingerprint == to || d.alias.to_lowercase() == lower)
+                .collect();
+            if found.len() == 1 {
+                return Ok(found[0].clone());
+            }
+            if found.len() > 1 {
+                return Err(io::Error::other(format!(
+                    "more than one device is called {to}: use its address"
+                )));
+            }
+        }
+        // An address: 192.168.1.40, 192.168.1.40:53317, [fe80::1]:53317.
+        let port = self.config.lock().unwrap().port;
+        let (ip, p) = if let Ok(sa) = to.parse::<std::net::SocketAddr>() {
+            (sa.ip(), sa.port())
+        } else if let Ok(ip) = to.parse::<IpAddr>() {
+            (ip, port)
+        } else {
+            // Not seen yet: look once more, the device may have just come.
+            let devices = self.scan(Duration::from_secs(2));
+            let lower = to.to_lowercase();
+            return devices
+                .into_iter()
+                .find(|d| d.alias.to_lowercase() == lower || d.fingerprint == to)
+                .ok_or_else(|| io::Error::other(format!("no device called {to} nearby")));
+        };
+        self.register_at(ip, p)
+    }
+
+    fn command(
+        self: &Arc<Self>,
+        conn: &Conn,
+        uid: u32,
+        msg: &Value,
+        fds: Vec<OwnedFd>,
+    ) -> io::Result<Value> {
+        match msg["op"].as_str().unwrap_or("") {
+            "status" => Ok(self.status(uid)),
+            "scan" => {
+                let ms = msg["ms"].as_u64().unwrap_or(3000).clamp(500, 20000);
+                let list = self.scan(Duration::from_millis(ms));
+                Ok(
+                    json!({"ok": true, "devices": list.iter().map(Device::to_json).collect::<Vec<_>>()}),
+                )
+            }
+            "respond" => {
+                let n = self.respond(
+                    uid,
+                    msg["id"].as_u64(),
+                    msg["accept"].as_bool().unwrap_or(false),
+                );
+                Ok(
+                    json!({"ok": n > 0, "answered": n, "error": if n == 0 { "no request waiting" } else { "" }}),
+                )
+            }
+            "visibility" => {
+                self.may_change(uid)?;
+                let v = match msg["value"].as_str() {
+                    Some("off") => Visibility::Off,
+                    Some("everyone") => Visibility::Everyone,
+                    Some("temporary") => {
+                        Visibility::Temporary(config::now() + config::TEMPORARY_SECS)
+                    }
+                    _ => return Err(io::Error::other("visibility: off, temporary or everyone")),
+                };
+                self.change(|c| c.visibility = v)
+            }
+            "alias" => {
+                self.may_change(uid)?;
+                let a = proto::clean_text(msg["value"].as_str().unwrap_or("").trim(), 64);
+                if a.is_empty() {
+                    return Err(io::Error::other("the name is empty"));
+                }
+                self.change(|c| c.alias = a)
+            }
+            "pin" => {
+                self.may_change(uid)?;
+                let p = msg["value"].as_str().map(String::from);
+                if p.as_deref().is_some_and(|p| !config::valid_pin(p)) {
+                    return Err(io::Error::other("a PIN is 4 to 12 digits"));
+                }
+                self.change(|c| c.pin = p)
+            }
+            "auto-accept" => {
+                self.may_change(uid)?;
+                let on = msg["value"].as_bool().unwrap_or(true);
+                self.change(|c| c.auto_accept_favorites = on)
+            }
+            "favorite-add" => {
+                self.may_change(uid)?;
+                let dev = self.find_device(msg["value"].as_str().unwrap_or(""))?;
+                if dev.fingerprint.is_empty() {
+                    return Err(io::Error::other("this device has no fingerprint"));
+                }
+                self.change(|c| {
+                    if !c.favorite(&dev.fingerprint) {
+                        c.favorites.push(Favorite {
+                            fingerprint: dev.fingerprint.clone(),
+                            alias: dev.alias.clone(),
+                        });
+                    }
+                })
+            }
+            "favorite-remove" => {
+                self.may_change(uid)?;
+                let v = msg["value"].as_str().unwrap_or("").to_lowercase();
+                self.change(|c| {
+                    c.favorites.retain(|f| {
+                        f.fingerprint.to_lowercase() != v && f.alias.to_lowercase() != v
+                    })
+                })
+            }
+            "send" => self.send(conn, uid, msg, fds),
+            other => Err(io::Error::other(format!("unknown command {other}"))),
+        }
+    }
+
+    // ---- sending ---------------------------------------------------------
+
+    /// Send files (descriptors opened by the user's own command) to a
+    /// device; events go to the command and to the user's notifications.
+    fn send(
+        self: &Arc<Self>,
+        conn: &Conn,
+        uid: u32,
+        msg: &Value,
+        fds: Vec<OwnedFd>,
+    ) -> io::Result<Value> {
+        let names: Vec<String> = msg["files"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|n| n.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if names.is_empty() || names.len() != fds.len() {
+            return Err(io::Error::other("no files"));
+        }
+        let mut files = Vec::new();
+        for (name, fd) in names.into_iter().zip(fds) {
+            let f = File::from(fd);
+            let meta = f.metadata()?;
+            if !meta.is_file() {
+                return Err(io::Error::other(format!("{name} is not a file")));
+            }
+            files.push((name, meta.len(), f));
+        }
+        let to = msg["to"].as_str().unwrap_or("");
+        let dev = self.find_device(to)?;
+        let key = format!("send-{}", self.next_id());
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancels
+            .lock()
+            .unwrap()
+            .insert(key.clone(), cancel.clone());
+        let quiet = msg["quiet"].as_bool().unwrap_or(false);
+        if !quiet {
+            self.ensure_agent(uid);
+        }
+        let result = self.send_to(
+            conn,
+            uid,
+            &dev,
+            files,
+            msg["pin"].as_str(),
+            &key,
+            &cancel,
+            quiet,
+        );
+        self.cancels.lock().unwrap().remove(&key);
+        let (state, error) = match &result {
+            Ok(s) => (s.as_str(), String::new()),
+            Err(e) => ("failed", e.to_string()),
+        };
+        if !quiet {
+            self.tell(
+                uid,
+                json!({"op": "notify", "key": key, "state": state, "peer": dev.alias, "error": error,
+                       "count": msg["files"].as_array().map(|a| a.len()).unwrap_or(0),
+                       "total": 0, "done": 0}),
+            );
+        }
+        Ok(json!({"ok": state == "sent", "state": state, "error": error, "to": dev.alias}))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn send_to(
+        &self,
+        conn: &Conn,
+        uid: u32,
+        dev: &Device,
+        mut files: Vec<(String, u64, File)>,
+        pin: Option<&str>,
+        key: &str,
+        cancel: &AtomicBool,
+        quiet: bool,
+    ) -> io::Result<String> {
+        let total: u64 = files.iter().map(|f| f.1).sum();
+        let count = files.len();
+        let event = |state: &str, done: u64| {
+            let _ = conn.send(&json!({"event": state, "done": done, "total": total}));
+            if !quiet {
+                self.tell(
+                    uid,
+                    json!({"op": "notify", "key": key, "state": state, "peer": dev.alias,
+                           "count": count, "done": done, "total": total}),
+                );
+            }
+        };
+        event("waiting", 0);
+        let mut meta = serde_json::Map::new();
+        for (i, (name, size, _)) in files.iter().enumerate() {
+            let id = format!("f{i}");
+            meta.insert(
+                id.clone(),
+                json!({"id": id, "fileName": name, "size": size,
+                       "fileType": mime(name), "sha256": null, "preview": null}),
+            );
+        }
+        let body = json!({"info": self.my_info(None), "files": meta});
+        let mut target = format!("{API}/prepare-upload");
+        if let Some(p) = pin {
+            target.push_str(&format!("?pin={}", http::encode(p)));
+        }
+        let r = net::post_json(
+            &self.client_tls,
+            dev.ip,
+            dev.port,
+            dev.https,
+            &target,
+            Some(&body),
+            ASK_TIMEOUT + Duration::from_secs(60),
+        )?;
+        match r.status {
+            200 => {}
+            204 => return Ok("sent".into()),
+            401 => return Ok("pin".into()),
+            403 => return Ok("refused".into()),
+            409 => return Ok("busy".into()),
+            s => return Err(io::Error::other(format!("{} answered {s}", dev.alias))),
+        }
+        let v: Value = serde_json::from_slice(&r.body).map_err(io::Error::other)?;
+        let session = v["sessionId"].as_str().unwrap_or("").to_string();
+        let mut done = 0u64;
+        let mut last = Instant::now();
+        event("sending", 0);
+        for (i, (_, size, file)) in files.iter_mut().enumerate() {
+            let id = format!("f{i}");
+            let Some(token) = v["files"][&id].as_str() else {
+                // not wanted (partially accepted)
+                done += *size;
+                continue;
+            };
+            let target = format!(
+                "{API}/upload?sessionId={}&fileId={}&token={}",
+                http::encode(&session),
+                http::encode(&id),
+                http::encode(token)
+            );
+            let r = net::exchange(
+                &self.client_tls,
+                dev.ip,
+                dev.port,
+                dev.https,
+                &target,
+                "application/octet-stream",
+                *size,
+                &mut |w| {
+                    let mut buf = vec![0u8; 256 * 1024];
+                    let mut left = *size;
+                    while left > 0 {
+                        if cancel.load(Ordering::SeqCst) {
+                            return Err(io::Error::other("cancelled"));
+                        }
+                        let want = buf.len().min(left as usize);
+                        let n = file.read(&mut buf[..want])?;
+                        if n == 0 {
+                            return Err(io::Error::other("the file got shorter"));
+                        }
+                        w.write_all(&buf[..n])?;
+                        left -= n as u64;
+                        done += n as u64;
+                        if last.elapsed() >= PROGRESS_EVERY {
+                            last = Instant::now();
+                            event("sending", done);
+                        }
+                    }
+                    Ok(())
+                },
+                Duration::from_secs(120),
+            );
+            if cancel.load(Ordering::SeqCst) {
+                let _ = net::post_json(
+                    &self.client_tls,
+                    dev.ip,
+                    dev.port,
+                    dev.https,
+                    &format!("{API}/cancel?sessionId={}", http::encode(&session)),
+                    None,
+                    Duration::from_secs(5),
+                );
+                return Ok("cancelled".into());
+            }
+            let r = r?;
+            if r.status != 200 {
+                return Err(io::Error::other(format!(
+                    "{} answered {}",
+                    dev.alias, r.status
+                )));
+            }
+        }
+        event("sending", total);
+        Ok("sent".into())
+    }
+}
+
+fn ask_message(ask: &Ask) -> Value {
+    json!({"op": "ask", "ask": ask.id, "key": format!("ask-{}", ask.id), "peer": ask.peer,
+           "files": ask.files.iter().map(|(n, s)| json!({"name": n, "size": s})).collect::<Vec<_>>()})
+}
+
+/// The type of a file by its extension, for the other side's icons.
+pub fn mime(name: &str) -> &'static str {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "heic" => "image/heic",
+        "svg" => "image/svg+xml",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "ogg" | "opus" => "audio/ogg",
+        "flac" => "audio/flac",
+        "wav" => "audio/wav",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "txt" => "text/plain",
+        "apk" => "application/vnd.android.package-archive",
+        _ => "application/octet-stream",
+    }
+}
+
+// Keep a reference so the descriptor type is used in signatures above.
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn types_by_extension() {
+        assert_eq!(mime("IMG_2041.JPG"), "image/jpeg");
+        assert_eq!(mime("notes.txt"), "text/plain");
+        assert_eq!(mime("noext"), "application/octet-stream");
+    }
+
+    #[test]
+    fn tokens_are_random_hex() {
+        let a = random_token();
+        assert_eq!(a.len(), 32);
+        assert_ne!(a, random_token());
+    }
+}

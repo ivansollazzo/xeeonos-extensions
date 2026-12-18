@@ -1,0 +1,10 @@
+// Sharing (xshare): the service xshared (user xshare) may start the agent
+// of a user (xshare-agent@<uid>.service) and nothing else.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "xshare" &&
+        action.lookup("verb") == "start" &&
+        /^xshare-agent@[0-9]+\.service$/.test(action.lookup("unit") || "")) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});
