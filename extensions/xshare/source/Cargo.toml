@@ -1,0 +1,39 @@
+# xshare, "Sharing" ("Condivisione") in the user interface: send files to
+# devices nearby and receive them, with the LocalSend protocol (v2), so the
+# LocalSend apps (Android, iPhone, macOS, Windows, Linux) talk to it too.
+# One program, several roles (docs/xshare.md):
+#
+#   xshare daemon   the system service xshared.service (user xshare): the
+#                   network side, discovery, HTTPS server, transfers
+#   xshare agent    xshare-agent@<uid>.service, started by the daemon as the
+#                   user who is at the computer: notifications, and the files
+#                   in the user's Downloads (the daemon never opens the home)
+#   xshare send|list|status|accept|reject|visibility|name|pin|favorites
+#                   the command line, for people and for tests
+[package]
+name = "xshare"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Few, well-known crates. Cargo.lock pins their exact versions and checksums,
+# and the image build uses `--locked`, so nothing changes behind our back.
+[dependencies]
+# The JSON of the protocol and of the local socket.
+serde_json = "1"
+# SHA-256: the fingerprint of a certificate, the checksum of a file.
+sha2 = "0.10"
+# TLS (HTTPS of LocalSend) with ring, and our self-signed certificate.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = "1"
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+# The desktop notifications (session bus) of the agent.
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+# Local socket with file descriptors (SCM_RIGHTS), peer credentials, sockets.
+nix = { version = "0.30", features = ["socket", "uio", "net", "user", "fs"] }
+
+[profile.release]
+# Small, fast binary: optimize, strip symbols, link-time optimization.
+opt-level = 3
+lto = true
+strip = true

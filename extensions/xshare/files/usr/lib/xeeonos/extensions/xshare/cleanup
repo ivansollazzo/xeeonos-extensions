@@ -1,0 +1,4 @@
+#!/bin/sh
+# Cleanup= of the extension xshare: the LocalSend port closed again.
+xctl firewall deny 53317/tcp
+xctl firewall deny 53317/udp

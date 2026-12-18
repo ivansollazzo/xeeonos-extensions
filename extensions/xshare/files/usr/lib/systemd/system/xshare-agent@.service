@@ -1,0 +1,19 @@
+# Sharing (xshare): the agent of one user (%i = uid), started by xshared
+# when something arrives for that user or must be shown to them (the polkit
+# rule 50-xshare.rules lets only the user xshare start it). It shows the
+# notifications (Accept/Decline, progress, Open) on the user's desktop and
+# creates the files received in the user's Downloads, as the user. It stops
+# with the user's session.
+[Unit]
+Description=Sharing agent of user %i
+After=user@%i.service xshared.service
+BindsTo=user@%i.service
+PartOf=xshared.service
+
+[Service]
+ExecStart=/usr/bin/xshare agent
+User=%i
+Environment=XDG_RUNTIME_DIR=/run/user/%i
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%i/bus
+Restart=on-failure
+RestartSec=2s

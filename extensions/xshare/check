@@ -1,0 +1,8 @@
+# Paths that must be in the image (tools/ext/check.sh of the XeeonOS repository).
+usr/bin/xshare
+usr/lib/systemd/system/xshared.service
+usr/lib/systemd/system/xshare-agent@.service
+usr/lib/sysusers.d/xshare.conf
+usr/share/polkit-1/rules.d/50-xshare.rules
+usr/lib/xeeonos/extensions/xshare/setup
+usr/lib/xeeonos/extensions/xshare/cleanup

@@ -1,0 +1,217 @@
+//! HTTPS as LocalSend does it: every device has a self-signed certificate,
+//! and its fingerprint (SHA-256 of the certificate) is its identity. A client
+//! accepts any certificate during the handshake and then compares the
+//! fingerprint where it knows one (favorites).
+
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::{CryptoProvider, ring};
+use rustls::{ClientConfig, DigitallySignedStruct, ServerConfig, SignatureScheme};
+use rustls_pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
+use sha2::{Digest, Sha256};
+use std::io;
+use std::path::Path;
+use std::sync::Arc;
+
+pub struct Identity {
+    pub cert: CertificateDer<'static>,
+    pub key_pem: String,
+    pub fingerprint: String,
+}
+
+pub fn fingerprint(der: &[u8]) -> String {
+    hex(&Sha256::digest(der))
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02X}")).collect()
+}
+
+// ring keeps the build free of cmake and nasm; LocalSend peers use classic
+// key exchange anyway, so the missing post-quantum groups change nothing.
+#[allow(deprecated)]
+fn provider() -> Arc<CryptoProvider> {
+    Arc::new(ring::default_provider())
+}
+
+/// The certificate and key in `dir` (cert.pem, key.pem), made the first time.
+pub fn identity(dir: &Path) -> io::Result<Identity> {
+    let cert_path = dir.join("cert.pem");
+    let key_path = dir.join("key.pem");
+    if !cert_path.exists() || !key_path.exists() {
+        let key = rcgen::KeyPair::generate().map_err(io::Error::other)?;
+        let mut params =
+            rcgen::CertificateParams::new(Vec::<String>::new()).map_err(io::Error::other)?;
+        params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, "xshare");
+        params.not_before = rcgen::date_time_ymd(2024, 1, 1);
+        params.not_after = rcgen::date_time_ymd(2124, 1, 1);
+        let cert = params.self_signed(&key).map_err(io::Error::other)?;
+        let tmp = dir.join("key.pem.new");
+        write_private(&tmp, key.serialize_pem().as_bytes())?;
+        std::fs::rename(&tmp, &key_path)?;
+        std::fs::write(&cert_path, cert.pem())?;
+    }
+    let cert_pem = std::fs::read_to_string(&cert_path)?;
+    let key_pem = std::fs::read_to_string(&key_path)?;
+    let cert = pem_der(&cert_pem, "CERTIFICATE")?;
+    Ok(Identity {
+        fingerprint: fingerprint(&cert),
+        cert: CertificateDer::from(cert),
+        key_pem,
+    })
+}
+
+fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    f.write_all(data)
+}
+
+/// The DER bytes of the first PEM block with this label.
+fn pem_der(pem: &str, label: &str) -> io::Result<Vec<u8>> {
+    let begin = format!("-----BEGIN {label}-----");
+    let end = format!("-----END {label}-----");
+    let start = pem
+        .find(&begin)
+        .ok_or_else(|| io::Error::other("no PEM block"))?
+        + begin.len();
+    let stop = pem[start..]
+        .find(&end)
+        .ok_or_else(|| io::Error::other("bad PEM block"))?
+        + start;
+    let b64: String = pem[start..stop]
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    base64_decode(&b64).ok_or_else(|| io::Error::other("bad base64"))
+}
+
+fn base64_decode(s: &str) -> Option<Vec<u8>> {
+    let val = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32)
+    };
+    let bytes: Vec<u8> = s.bytes().filter(|c| *c != b'=').collect();
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    for chunk in bytes.chunks(4) {
+        let mut n = 0u32;
+        for (i, c) in chunk.iter().enumerate() {
+            n |= val(*c)? << (18 - 6 * i);
+        }
+        out.push((n >> 16) as u8);
+        if chunk.len() > 2 {
+            out.push((n >> 8) as u8);
+        }
+        if chunk.len() > 3 {
+            out.push(n as u8);
+        }
+    }
+    Some(out)
+}
+
+pub fn server_config(id: &Identity) -> io::Result<Arc<ServerConfig>> {
+    let key_der = pem_der(&id.key_pem, "PRIVATE KEY")?;
+    let key = PrivateKeyDer::Pkcs8(key_der.into());
+    let config = ServerConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()
+        .map_err(io::Error::other)?
+        .with_no_client_auth()
+        .with_single_cert(vec![id.cert.clone()], key)
+        .map_err(io::Error::other)?;
+    Ok(Arc::new(config))
+}
+
+/// Accepts the self-signed certificate of any LocalSend device; the
+/// signatures of the handshake are still checked.
+#[derive(Debug)]
+struct AnyCertificate(Arc<CryptoProvider>);
+
+impl ServerCertVerifier for AnyCertificate {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        Ok(ServerCertVerified::assertion())
+    }
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+pub fn client_config() -> Arc<ClientConfig> {
+    let p = provider();
+    let config = ClientConfig::builder_with_provider(p.clone())
+        .with_safe_default_protocol_versions()
+        .expect("TLS versions of the ring provider")
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(AnyCertificate(p)))
+        .with_no_client_auth();
+    Arc::new(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_matches_known_values() {
+        assert_eq!(base64_decode("aGVsbG8=").unwrap(), b"hello");
+        assert_eq!(base64_decode("aGVsbG8gd29ybGQ=").unwrap(), b"hello world");
+        assert_eq!(base64_decode("YWJj").unwrap(), b"abc");
+    }
+
+    #[test]
+    fn identity_is_made_once_and_kept() {
+        let dir = std::env::temp_dir().join(format!("xshare-tls-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = identity(&dir).unwrap();
+        let b = identity(&dir).unwrap();
+        assert_eq!(a.fingerprint, b.fingerprint);
+        assert_eq!(a.fingerprint.len(), 64);
+        server_config(&a).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
