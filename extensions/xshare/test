@@ -59,8 +59,16 @@ const XML = `<node><interface name="org.xeeonos.Test">
 
 export default class Test extends Extension {
     enable() {
-        const seat = Clutter.get_default_backend().get_default_seat();
-        const keyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+        // (Clutter.get_default_backend() is gone in recent GNOME.)
+        let keyboard = null;
+        const device = () => {
+            if (!keyboard) {
+                const backend = global.stage.context?.get_backend?.() ?? Clutter.get_default_backend();
+                keyboard = backend.get_default_seat()
+                    .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+            }
+            return keyboard;
+        };
         const quick = () => Main.panel.statusArea.quickSettings;
         this._dbus = Gio.DBusExportedObject.wrapJSObject(XML, {
             async ShotAsync([path], invocation) {
@@ -79,8 +87,8 @@ export default class Test extends Extension {
                 const keys = combo.split('+').map(k =>
                     Clutter[`KEY_${k === 'shift' ? 'Shift_L' : k === 'ctrl' ? 'Control_L' : k}`]);
                 const t = () => GLib.get_monotonic_time();
-                keys.forEach(k => keyboard.notify_keyval(t(), k, Clutter.KeyState.PRESSED));
-                keys.reverse().forEach(k => keyboard.notify_keyval(t(), k, Clutter.KeyState.RELEASED));
+                keys.forEach(k => device().notify_keyval(t(), k, Clutter.KeyState.PRESSED));
+                keys.reverse().forEach(k => device().notify_keyval(t(), k, Clutter.KeyState.RELEASED));
             },
             // Open the quick settings and the menu of the toggle with this title.
             QuickSettings(title) {
@@ -283,7 +291,10 @@ for _ in $(seq 60); do
 done
 for e in sharing@xeeonos.github.io xshare-test@ci; do
     LC_ALL=C as_user gnome-extensions info "$e" | grep -q 'State: ACTIVE' ||
-        { LC_ALL=C as_user gnome-extensions info "$e"; fail "extension $e not active"; }
+        { LC_ALL=C as_user gnome-extensions info "$e"
+          as_user gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+              --method org.gnome.Shell.Extensions.GetExtensionErrors "$e" || true
+          fail "extension $e not active"; }
 done
 xshare visibility 10min
 expect true "$(helper QuickSettings Sharing)"
