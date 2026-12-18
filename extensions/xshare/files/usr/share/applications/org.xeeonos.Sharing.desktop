@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Sharing
+GenericName=File Sharing
+Comment=Send files, folders and text to devices nearby (LocalSend compatible)
+Exec=xshare-window %F
+Icon=/usr/share/xshare/icons/org.xeeonos.Sharing.svg
+Terminal=false
+Categories=Network;FileTransfer;Utility;
+Keywords=share;send;airdrop;localsend;transfer;nearby;
+StartupNotify=true

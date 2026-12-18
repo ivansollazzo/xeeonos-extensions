@@ -1,41 +1,28 @@
-//! xshare: "Sharing" ("Condivisione") of XeeonOS. See Cargo.toml for the
+//! xshare: "Sharing" of XeeonOS. See Cargo.toml for the
 //! roles, docs/xshare.md for the whole picture.
 
-mod agent;
-mod config;
-mod daemon;
-mod http;
-mod i18n;
-mod ipc;
-mod net;
-mod proto;
-mod tls;
-
-use ipc::Conn;
 use serde_json::{Value, json};
 use std::fs::File;
-use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::process::ExitCode;
-
-/// A line for the journal (stderr of the services).
-#[macro_export]
-macro_rules! log {
-    ($($arg:tt)*) => { eprintln!($($arg)*) };
-}
-
-/// Most descriptors one message can carry (SCM_RIGHTS allows 253).
-const MAX_FILES: usize = 200;
+use xshare::client::{self, collect, simple};
+use xshare::ipc::Conn;
+use xshare::{agent, config, daemon};
 
 const HELP: &str = "\
-xshare: Sharing (Condivisione) of XeeonOS, compatible with LocalSend
+xshare: Sharing of XeeonOS, compatible with LocalSend
 
 Usage:
   xshare list [SECONDS]              devices nearby (looks for 3 seconds)
   xshare send DEVICE FILE|FOLDER...  send to a device: its name, or an address
                                      (192.168.1.40, 192.168.1.40:53317)
          [--pin PIN] [--quiet]       PIN the other device asks; no notifications
-  xshare status                      this device, settings, requests waiting
+  xshare send DEVICE --text TEXT     send a text or a link
+  xshare share FILE|FOLDER...        share via link (a page for any browser on
+         [--pin PIN] [--no-confirm]  the network) until Ctrl+C
+  xshare status [--json]             this device, settings, requests waiting
+  xshare history [--json]            what was sent and received
+  xshare history clear
   xshare accept [ID] | reject [ID]   answer a request (all of yours without ID)
   xshare visibility off|10min|everyone
                                      who can send to this device
@@ -44,31 +31,11 @@ Usage:
   xshare favorites                   list; favorites send without a question
   xshare favorites add DEVICE | remove NAME|FINGERPRINT
   xshare favorites auto on|off       accept favorites without asking
+  xshare search-by-address on|off    also look address by address (networks
+                                     that block the discovery)
 
 Services (started by systemd): xshare daemon, xshare agent.
 ";
-
-fn request(msg: &Value, fds: &[File]) -> Result<(Conn, Value), String> {
-    let conn = Conn::connect(ipc::SOCKET).map_err(|e| {
-        format!("cannot reach the Sharing service ({e}); is xshared.service running?")
-    })?;
-    let raw: Vec<i32> = fds.iter().map(|f| f.as_raw_fd()).collect();
-    conn.send_fds(msg, &raw).map_err(|e| e.to_string())?;
-    let (answer, _) = conn
-        .recv()
-        .map_err(|e| e.to_string())?
-        .ok_or("the service closed the connection")?;
-    Ok((conn, answer))
-}
-
-fn simple(msg: Value) -> Result<Value, String> {
-    let (_, answer) = request(&msg, &[])?;
-    if answer["ok"].as_bool() == Some(true) {
-        Ok(answer)
-    } else {
-        Err(answer["error"].as_str().unwrap_or("failed").to_string())
-    }
-}
 
 fn print_devices(list: &Value) {
     let empty = vec![];
@@ -88,42 +55,10 @@ fn print_devices(list: &Value) {
     }
 }
 
-/// Files to send: a folder is sent whole, each file named by its path
-/// inside the folder ("Trip/day 1/x.jpg"), as LocalSend does.
-fn collect(path: &Path, prefix: &str, out: &mut Vec<(String, File)>) -> Result<(), String> {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "file".into());
-    let rel = if prefix.is_empty() {
-        name
-    } else {
-        format!("{prefix}/{name}")
-    };
-    let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if meta.is_dir() {
-        let mut entries: Vec<_> = std::fs::read_dir(path)
-            .map_err(|e| format!("{}: {e}", path.display()))?
-            .flatten()
-            .map(|e| e.path())
-            .collect();
-        entries.sort();
-        for e in entries {
-            collect(&e, &rel, out)?;
-        }
-    } else if meta.is_file() {
-        let f = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        out.push((rel, f));
-    }
-    if out.len() > MAX_FILES {
-        return Err(format!("at most {MAX_FILES} files at a time"));
-    }
-    Ok(())
-}
-
 fn send(args: &[String]) -> Result<(), String> {
     let mut pin = None;
     let mut quiet = false;
+    let mut text = None;
     let mut rest = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -132,15 +67,24 @@ fn send(args: &[String]) -> Result<(), String> {
                 i += 1;
                 pin = args.get(i).cloned();
             }
+            "--text" => {
+                i += 1;
+                text = args.get(i).cloned();
+            }
             "--quiet" => quiet = true,
             a => rest.push(a.to_string()),
         }
         i += 1;
     }
-    if rest.len() < 2 {
-        return Err("usage: xshare send DEVICE FILE...".into());
+    if rest.is_empty() || (rest.len() < 2 && text.is_none()) {
+        return Err("usage: xshare send DEVICE FILE... | --text TEXT".into());
     }
     let to = rest.remove(0);
+    if let Some(text) = text {
+        let msg = json!({"op": "send", "to": to, "text": text, "pin": pin, "quiet": quiet});
+        let conn = client::open(&msg, &[])?;
+        return wait_sent(&conn, &to);
+    }
     let mut files = Vec::new();
     for p in &rest {
         collect(Path::new(p), "", &mut files)?;
@@ -149,13 +93,21 @@ fn send(args: &[String]) -> Result<(), String> {
         return Err("nothing to send".into());
     }
     let names: Vec<&str> = files.iter().map(|f| f.0.as_str()).collect();
-    let msg = json!({"op": "send", "to": to, "files": names, "pin": pin, "quiet": quiet});
+    let paths: Vec<String> = rest
+        .iter()
+        .filter_map(|p| std::fs::canonicalize(p).ok())
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    let msg =
+        json!({"op": "send", "to": to, "files": names, "pin": pin, "quiet": quiet, "paths": paths});
     let fds: Vec<File> = files.into_iter().map(|f| f.1).collect();
-    let conn = Conn::connect(ipc::SOCKET)
-        .map_err(|e| format!("cannot reach the Sharing service ({e})"))?;
-    let raw: Vec<i32> = fds.iter().map(|f| f.as_raw_fd()).collect();
-    conn.send_fds(&msg, &raw).map_err(|e| e.to_string())?;
+    let conn = client::open(&msg, &fds)?;
     drop(fds);
+    wait_sent(&conn, &to)
+}
+
+/// The events of a send until its result.
+fn wait_sent(conn: &Conn, to: &str) -> Result<(), String> {
     loop {
         let Some((m, _)) = conn.recv().map_err(|e| e.to_string())? else {
             return Err("the service closed the connection".into());
@@ -172,7 +124,7 @@ fn send(args: &[String]) -> Result<(), String> {
         }
         return match m["state"].as_str() {
             Some("sent") => {
-                println!("Sent to {}.", m["to"].as_str().unwrap_or(&to));
+                println!("Sent to {}.", m["to"].as_str().unwrap_or(to));
                 Ok(())
             }
             Some("refused") => Err(format!("{to} declined")),
@@ -184,8 +136,103 @@ fn send(args: &[String]) -> Result<(), String> {
     }
 }
 
-fn status() -> Result<(), String> {
+fn share(args: &[String]) -> Result<(), String> {
+    let mut pin = None;
+    let mut confirm = true;
+    let mut rest = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--pin" => {
+                i += 1;
+                pin = args.get(i).cloned();
+            }
+            "--no-confirm" => confirm = false,
+            a => rest.push(a.to_string()),
+        }
+        i += 1;
+    }
+    let mut files = Vec::new();
+    for p in &rest {
+        collect(Path::new(p), "", &mut files)?;
+    }
+    if files.is_empty() {
+        return Err("usage: xshare share FILE... [--pin PIN] [--no-confirm]".into());
+    }
+    let names: Vec<&str> = files.iter().map(|f| f.0.as_str()).collect();
+    let msg = json!({"op": "share", "files": names, "pin": pin, "confirm": confirm});
+    let fds: Vec<File> = files.into_iter().map(|f| f.1).collect();
+    let conn = client::open(&msg, &fds)?;
+    drop(fds);
+    while let Some((m, _)) = conn.recv().map_err(|e| e.to_string())? {
+        if m["ok"] == false {
+            return Err(m["error"].as_str().unwrap_or("failed").to_string());
+        }
+        if let Some(urls) = m["urls"].as_array() {
+            for u in urls {
+                println!("{}", u.as_str().unwrap_or(""));
+            }
+        }
+        if m["event"] == "share" {
+            eprintln!(
+                "Downloaded {} times · {}",
+                m["downloads"],
+                m["visitors"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+        if m["state"] == "ended" {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn history(args: &[String]) -> Result<(), String> {
+    if args.first().map(String::as_str) == Some("clear") {
+        return simple(json!({"op": "history-clear"})).map(|_| ());
+    }
+    let h = simple(json!({"op": "history"}))?;
+    if args.first().map(String::as_str) == Some("--json") {
+        println!("{}", h["entries"]);
+        return Ok(());
+    }
+    for e in h["entries"].as_array().into_iter().flatten() {
+        let what = match e["text"].as_str() {
+            Some(t) => t.chars().take(60).collect::<String>(),
+            None => {
+                let names: Vec<&str> = e["names"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|n| n.as_str())
+                    .collect();
+                names.join(", ").chars().take(60).collect()
+            }
+        };
+        println!(
+            "{} {:<3} {:<9} {:<24} {}",
+            e["time"],
+            e["direction"].as_str().unwrap_or(""),
+            e["state"].as_str().unwrap_or(""),
+            e["peer"].as_str().unwrap_or(""),
+            what
+        );
+    }
+    Ok(())
+}
+
+fn status(args: &[String]) -> Result<(), String> {
     let s = simple(json!({"op": "status"}))?;
+    if args.first().map(String::as_str) == Some("--json") {
+        println!("{s}");
+        return Ok(());
+    }
     println!("Name:        {}", s["alias"].as_str().unwrap_or(""));
     println!("Fingerprint: {}", s["fingerprint"].as_str().unwrap_or(""));
     println!("Port:        {}", s["port"]);
@@ -212,8 +259,13 @@ fn status() -> Result<(), String> {
             .flatten()
             .filter_map(|f| f["name"].as_str())
             .collect();
+        let what = if r["download"] == true {
+            "wants to download"
+        } else {
+            "wants to send"
+        };
         println!(
-            "Request {}:   {} wants to send {}",
+            "Request {}:   {} {what} {}",
             r["id"],
             r["from"].as_str().unwrap_or(""),
             files.join(", ")
@@ -271,7 +323,17 @@ fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "send" => send(rest),
-        "status" => status(),
+        "status" => status(rest),
+        "share" => share(rest),
+        "history" => history(rest),
+        "search-by-address" => {
+            let on = match rest.first().map(String::as_str) {
+                Some("on") => true,
+                Some("off") => false,
+                _ => return Err("usage: xshare search-by-address on|off".into()),
+            };
+            simple(json!({"op": "scan-subnet", "value": on})).map(|_| ())
+        }
         "accept" | "reject" => {
             let id = rest.first().and_then(|s| s.parse::<u64>().ok());
             simple(json!({"op": "respond", "id": id, "accept": cmd == "accept"})).map(|_| ())

@@ -4,7 +4,7 @@
 
 use crate::i18n::{Text, size};
 use crate::ipc::{self, Conn};
-use crate::{log, proto};
+use crate::{log, proto, user};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
@@ -49,6 +49,7 @@ impl Notifier {
         }
         let mut hints: HashMap<&str, Variant> = HashMap::new();
         hints.insert("urgency", Variant::U8(if urgent { 2 } else { 1 }));
+        hints.insert("desktop-entry", Variant::from("org.xeeonos.Sharing"));
         if let Some(p) = progress {
             hints.insert("value", Variant::I32(p.min(100) as i32));
         }
@@ -82,27 +83,6 @@ impl Notifier {
             self.about.lock().unwrap().remove(&id);
         }
     }
-}
-
-/// The user's Downloads folder (xdg-user-dirs), made if missing.
-fn downloads() -> PathBuf {
-    let home = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()));
-    let config = std::env::var("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| home.join(".config"));
-    let mut dir = home.join("Downloads");
-    if let Ok(text) = fs::read_to_string(config.join("user-dirs.dirs")) {
-        for line in text.lines() {
-            if let Some(v) = line.strip_prefix("XDG_DOWNLOAD_DIR=") {
-                let v = v.trim().trim_matches('"');
-                let v = v.replace("$HOME", &home.to_string_lossy());
-                if !v.is_empty() && v != home.to_string_lossy() {
-                    dir = PathBuf::from(v);
-                }
-            }
-        }
-    }
-    dir
 }
 
 /// A new file for a name from the network, inside `base`: folders made as
@@ -161,22 +141,100 @@ fn session_environment(bus: &Connection) -> HashMap<String, String> {
     env
 }
 
-/// Opens a file or folder with its application, started by the user's own
-/// service manager (with the session's environment), so that it does not
-/// belong to the agent; xdg-open directly when that is not possible.
-fn open_with_desktop(env: &HashMap<String, String>, path: &str) {
+/// Starts a program for the user (a file's application, the window),
+/// through the user's own service manager (with the session's environment)
+/// so that it does not belong to the agent; directly when that fails.
+fn launch(env: &HashMap<String, String>, argv: &[&str]) {
     let launched = std::process::Command::new("systemd-run")
-        .args(["--user", "--collect", "--quiet", "--", "xdg-open", path])
+        .args(["--user", "--collect", "--quiet", "--"])
+        .args(argv)
         .status()
         .is_ok_and(|s| s.success());
     if launched {
         return;
     }
-    let mut cmd = std::process::Command::new("xdg-open");
-    cmd.arg(path).envs(env);
+    let mut cmd = std::process::Command::new(argv[0]);
+    cmd.args(&argv[1..]).envs(env);
     if let Ok(mut child) = cmd.spawn() {
         thread::spawn(move || child.wait());
     }
+}
+
+fn open_with_desktop(env: &HashMap<String, String>, path: &str) {
+    launch(env, &["xdg-open", path]);
+}
+
+/// The window (xshare-window, window/) with some arguments.
+fn window(env: &HashMap<String, String>, args: &[&str]) {
+    let mut argv = vec!["xshare-window"];
+    argv.extend_from_slice(args);
+    launch(env, &argv);
+}
+
+/// Copy a text: through the GNOME quick settings extension of Sharing
+/// (it owns the clipboard of the session); elsewhere the window does it.
+fn copy_text(bus: &Connection, env: &HashMap<String, String>, text: &str, history: &str) {
+    let r: zbus::Result<()> = Proxy::new(
+        bus,
+        "org.xeeonos.Sharing.Shell",
+        "/org/xeeonos/Sharing/Shell",
+        "org.xeeonos.Sharing.Shell",
+    )
+    .and_then(|p| p.call("Copy", &(text,)));
+    if r.is_err() {
+        window(env, &["--text", history, "--copy"]);
+    }
+}
+
+fn looks_like_link(text: &str) -> bool {
+    let t = text.trim();
+    !t.contains(char::is_whitespace) && (t.starts_with("https://") || t.starts_with("http://"))
+}
+
+/// GNOME: turn on the quick settings button of Sharing for this user, once
+/// (afterwards it is the user's choice, in Extensions).
+fn enable_shell_extension(env: &HashMap<String, String>) {
+    const UUID: &str = "sharing@xeeonos.github.io";
+    let desktop = env.get("XDG_CURRENT_DESKTOP").cloned().unwrap_or_default();
+    if !desktop.contains("GNOME")
+        || !Path::new("/usr/share/gnome-shell/extensions")
+            .join(UUID)
+            .is_dir()
+    {
+        return;
+    }
+    let Ok(out) = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.shell", "enabled-extensions"])
+        .output()
+    else {
+        return;
+    };
+    let list = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if list.contains(UUID) {
+        user::once("shell-extension");
+        return;
+    }
+    if !user::once("shell-extension") {
+        return;
+    }
+    // "@as []" or "['a', 'b']" -> the same list with ours at the end.
+    let inner = list
+        .trim_start_matches("@as")
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim()
+        .to_string();
+    let new = if inner.is_empty() {
+        format!("['{UUID}']")
+    } else {
+        format!("[{inner}, '{UUID}']")
+    };
+    let ok = std::process::Command::new("gsettings")
+        .args(["set", "org.gnome.shell", "enabled-extensions", &new])
+        .status()
+        .is_ok_and(|s| s.success());
+    log!("quick settings button of Sharing turned on: {ok}");
 }
 
 fn show_in_folder(bus: &Connection, env: &HashMap<String, String>, path: &str) {
@@ -235,6 +293,7 @@ pub fn run() -> io::Result<()> {
     let conn = conn.ok_or_else(|| io::Error::other("the daemon does not answer"))?;
     conn.send(&json!({"hello": "agent"}))?;
     log!("agent of user {} ready", nix::unistd::getuid());
+    enable_shell_extension(&env);
 
     // The buttons of the notifications.
     {
@@ -254,6 +313,21 @@ pub fn run() -> io::Result<()> {
                     continue;
                 };
                 match action.as_str() {
+                    "default" if msg["op"] == "ask" && msg["download"] != true => {
+                        window(&env, &["--request", &msg["ask"].to_string()]);
+                    }
+                    "default" | "show" if msg["op"] == "text" => {
+                        window(&env, &["--text", &msg["history"].to_string()]);
+                    }
+                    "copy" => {
+                        let text = msg["text"].as_str().unwrap_or("");
+                        copy_text(&bus, &env, text, &msg["history"].to_string());
+                    }
+                    "browser" => {
+                        if let Some(text) = msg["text"].as_str().filter(|t| looks_like_link(t)) {
+                            open_with_desktop(&env, text.trim());
+                        }
+                    }
                     "accept" | "reject" => {
                         let _ = conn.send(&json!({"op": "respond", "ask": msg["ask"], "accept": action == "accept"}));
                     }
@@ -278,25 +352,50 @@ pub fn run() -> io::Result<()> {
         });
     }
 
-    let base = downloads();
     while let Some((msg, _fds)) = conn.recv()? {
+        // Where received files go now (the user may change it any time).
+        let base = user::folder();
         match msg["op"].as_str() {
             Some("ask") => {
                 let files = msg["files"].as_array().cloned().unwrap_or_default();
                 let total: u64 = files.iter().filter_map(|f| f["size"].as_u64()).sum();
                 let peer = msg["peer"].as_str().unwrap_or("?");
-                let body = if files.len() == 1 {
+                let download = msg["download"] == true;
+                let body = if download {
+                    n.t.wants_download(files.len(), &size(total, &n.t))
+                } else if files.len() == 1 {
                     n.t.wants_one(files[0]["name"].as_str().unwrap_or(""), &size(total, &n.t))
                 } else {
                     n.t.wants_many(files.len(), &size(total, &n.t))
                 };
+                let yes = if download { n.t.allow() } else { n.t.accept() };
                 n.show(
                     msg["key"].as_str().unwrap_or("ask"),
                     peer,
                     &body,
-                    &[("reject", n.t.reject()), ("accept", n.t.accept())],
+                    &[("default", ""), ("reject", n.t.reject()), ("accept", yes)],
                     None,
                     true,
+                    &msg,
+                );
+            }
+            Some("text") => {
+                let text = msg["text"].as_str().unwrap_or("");
+                let peer = msg["peer"].as_str().unwrap_or("?");
+                let link = looks_like_link(text);
+                let shown: String = text.chars().take(200).collect();
+                let second = if link {
+                    ("browser", n.t.open_browser())
+                } else {
+                    ("show", n.t.open())
+                };
+                n.show(
+                    msg["key"].as_str().unwrap_or("text"),
+                    &n.t.sent_you(peer, link),
+                    &shown,
+                    &[("default", ""), ("copy", n.t.copy()), second],
+                    None,
+                    false,
                     &msg,
                 );
             }
@@ -360,6 +459,9 @@ fn notify(n: &Notifier, msg: &Value, base: &Path) {
             false,
             msg,
         ),
+        "sent" if msg["text"] == true => {
+            n.show(key, &t.text_sent_to(peer), "", &[], None, false, msg)
+        }
         "sent" => n.show(
             key,
             &t.sent_to(peer),
@@ -372,6 +474,9 @@ fn notify(n: &Notifier, msg: &Value, base: &Path) {
         "refused" => n.show(key, &t.refused(peer), "", &[], None, false, msg),
         "pin" => n.show(key, &t.pin_needed(peer), "", &[], None, false, msg),
         "busy" => n.show(key, &t.busy(peer), "", &[], None, false, msg),
+        "failed" if key.starts_with("recv-") => {
+            n.show(key, &t.receive_failed(peer), "", &[], None, false, msg)
+        }
         "failed" => n.show(
             key,
             &t.failed(peer),

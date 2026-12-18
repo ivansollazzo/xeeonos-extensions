@@ -1,0 +1,9 @@
+# "Share via Link…" in the right-click menu of Nemo (Cinnamon). Part of the
+# XeeonOS extension xshare.
+[Nemo Action]
+Name=Share via Link…
+Comment=A link and QR code for any browser on your network
+Exec=xshare-window --link %F
+Icon-Name=document-send-symbolic
+Selection=notnone
+Extensions=any;

@@ -22,7 +22,7 @@ in the system image (flatpak, printing) live in the main repository.
 | `dev-tools` | GCC, make, autotools, CMake, Meson, Ninja, GDB and the system headers, to build programs on the system itself |
 | `thinkpad-t14-amd-touchpad` | Touchpad of the ThinkPad T14/P14s AMD and E495 over SMBus (patched kernel modules), see [docs/thinkpad-t14-amd-touchpad.md](docs/thinkpad-t14-amd-touchpad.md) |
 | `xapp` | XeeonOS applications (`.xapp`): one file per application in `~/Applications`, each in its own sandbox; see [docs/xapp.md](docs/xapp.md) |
-| `xshare` | Sharing: send and receive files and folders with the devices nearby, compatible with LocalSend (phones, tablets, computers); see [docs/xshare.md](docs/xshare.md) |
+| `xshare` | Sharing: send and receive files, folders, text and links with the devices nearby, compatible with LocalSend (phones, tablets, computers); "Share…" in the file managers, a window, share via link with a QR code, a button in the GNOME quick settings; see [docs/xshare.md](docs/xshare.md) |
 
 ## What can be an extension
 
@@ -40,7 +40,7 @@ Only what needs to be part of the system itself:
   [xeeonos-applications](https://github.com/ivansollazzo/xeeonos-applications).
 - **a system service with its desktop side** (`xshare`): Sharing runs as a
   system service with its own user and firewall port, and an agent for the
-  user at the computer; for now it lives here, like `xapp`, until it
+  user at the computer, and its window and file manager menus; for now it lives here, like `xapp`, until it
   becomes part of the system.
 
 Not an extension:
