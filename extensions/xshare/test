@@ -192,6 +192,8 @@ same "$work/note.txt" "$downloads/etc/evil.txt"
 prepare "" "$(files damaged.bin "$nsize" "0000")" accept
 sid=$(jq -r .sessionId "$work/prep"); token=$(jq -r .files.f1 "$work/prep")
 test "$(code "$api/upload?sessionId=$sid&fileId=f1&token=$token" --data-binary @"$work/note.txt")" = 422
+# (The agent deletes it right after the answer: give it a moment.)
+for _ in $(seq 25); do [[ -e $downloads/damaged.bin ]] || break; sleep 0.2; done
 test ! -e "$downloads/damaged.bin" || fail "the damaged file was kept"
 
 # Declined.
