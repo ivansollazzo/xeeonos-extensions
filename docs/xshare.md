@@ -6,7 +6,9 @@ Android, iPhone, iPad, Windows, macOS and Linux, and with any other XeeonOS.
 `xshare` is the name of the sources, the program, the extension and the
 package; the user only ever sees "Sharing".
 
-It is the optional extension `xshare` (`sudo xctl extensions enable xshare`).
+It is the optional extension `xshare` (`sudo xctl extensions enable xshare`,
+then restart: GNOME Shell and the file managers load its button and menus
+only when they start).
 It is written for XeeonOS but depends on nothing of it beyond the firewall
 hooks: any Linux distribution with systemd, polkit and a desktop that shows
 freedesktop notifications (GNOME, KDE Plasma, Cinnamon, Xfce, MATE...) can run it.
@@ -39,10 +41,11 @@ The interface is in English only for now.
 - **GNOME quick settings**: a "Sharing" button (symbolic icon) with a menu
   No One / Everyone for 10 Minutes (minutes left) / Everyone on This
   Network / Open Sharing. The GNOME Shell extension
-  `sharing@xeeonos.github.io` is installed system-wide and turned on once
-  by the agent at the first login after the extension is enabled (it adds
-  itself to the user's `org.gnome.shell enabled-extensions`; turning it off
-  in Extensions is respected afterwards).
+  `sharing@xeeonos.github.io` is installed system-wide and turned on by
+  the agent at the first login after the extension is enabled: it waits
+  for GNOME Shell, adds it to the user's `org.gnome.shell
+  enabled-extensions` and checks it; turning it off in Extensions is
+  respected afterwards.
 - **Sharing** in the app grid opens the window to pick files.
 
 ## How it works
@@ -92,7 +95,9 @@ The interface is in English only for now.
   last 300 entries); each user sees their own.
 - **Received folder**: Downloads by default, per user
   (`~/.config/xshare/settings.json`).
-- **Identity.** A self-signed certificate made at the first start
+- **Identity.** A self-signed certificate made at the first start, also
+  presented as client certificate when sending (LocalSend on iPhone requires
+  it and checks it against the announced fingerprint)
   (`/var/lib/xshare/cert.pem`); the fingerprint other devices see is its
   SHA-256, as in LocalSend. Settings: `/var/lib/xshare/config.json`, shared
   by the users of the computer; only root or the user at the computer may

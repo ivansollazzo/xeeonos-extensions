@@ -192,6 +192,8 @@ same "$work/note.txt" "$downloads/etc/evil.txt"
 prepare "" "$(files damaged.bin "$nsize" "0000")" accept
 sid=$(jq -r .sessionId "$work/prep"); token=$(jq -r .files.f1 "$work/prep")
 test "$(code "$api/upload?sessionId=$sid&fileId=f1&token=$token" --data-binary @"$work/note.txt")" = 422
+# (The agent deletes it right after the answer: give it a moment.)
+for _ in $(seq 25); do [[ -e $downloads/damaged.bin ]] || break; sleep 0.2; done
 test ! -e "$downloads/damaged.bin" || fail "the damaged file was kept"
 
 # Declined.
@@ -263,21 +265,35 @@ helper() { # <method> [args...]
 }
 shots=/tmp/xshare-shots
 mkdir -p "$shots"; chown test:test "$shots"
-# A screenshot, printed as base64 lines "PNG64 <name> <data>" (from the job
-# log: grep '^PNG64 <name> ' | cut -d' ' -f3 | base64 -d > <name>.png).
-shot() { # <name>
+# Screenshots, kept and printed at the end (also after a failure), as
+# base64 lines "PNG64 <name> <data>" straight to the serial console (not
+# through the journal, which drops or delays that much text). From the job
+# log: grep '^PNG64 <name> ' | cut -d' ' -f3 | base64 -d > <name>.png
+shot() { # <name> [seconds to wait first]
     sleep "${2:-3}"
     helper Shot "$shots/$1.png" >/dev/null || fail "no screenshot $1"
-    base64 -w 3000 "$shots/$1.png" | sed "s/^/PNG64 $1 /"
+    echo "screenshot $1"
 }
-window() { # <args>: a window of Sharing; its process id in $win
-    as_user xshare-window "$@" > "$work/window.log" 2>&1 &
-    win=$!
+print_shots() {
+    local f
+    for f in "$shots"/*.png; do
+        [[ -e $f ]] || continue
+        base64 -w 3000 "$f" | sed "s/^/PNG64 $(basename "$f" .png) /" > /dev/console
+    done
+}
+trap print_shots EXIT
+# A window of Sharing, started by the user's service manager (it has the
+# session's environment: Wayland display, theme) as unit xshare-window.
+window() { # <args>
+    as_user systemctl --user stop xshare-window.service 2>/dev/null || true
+    as_user systemd-run --user --collect --unit xshare-window xshare-window "$@"
 }
 close() {
-    kill "$win" 2>/dev/null || true
-    pkill -u test -x xshare-window || true
-    wait "$win" 2>/dev/null || true
+    as_user systemctl --user is-active -q xshare-window.service || {
+        as_user journalctl --user -u xshare-window --no-pager -o cat | tail -20
+        fail "the window closed by itself"
+    }
+    as_user systemctl --user stop xshare-window.service
     sleep 1
 }
 
@@ -345,7 +361,7 @@ shot preferences 4
 close
 
 # "Share…" in the right-click menu of Files (Nautilus, python-nautilus).
-as_user nautilus --select "$home/Pictures/mountain.jpg" > "$work/nautilus.log" 2>&1 &
+as_user systemd-run --user --collect --unit xshare-files nautilus --select "$home/Pictures/mountain.jpg"
 sleep 8
 helper Keys "shift+F10" >/dev/null
 shot files-menu 3

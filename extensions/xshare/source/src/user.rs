@@ -61,14 +61,25 @@ pub fn set_folder(path: &std::path::Path) -> std::io::Result<()> {
 }
 
 /// Something done once per user (a marker file in ~/.local/state/xshare).
-pub fn once(name: &str) -> bool {
-    let dir = std::env::var("XDG_STATE_HOME")
+/// Whether `once(name)` already happened.
+pub fn done(name: &str) -> bool {
+    marker(name).exists()
+}
+
+fn marker(name: &str) -> PathBuf {
+    std::env::var("XDG_STATE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| home().join(".local/state"))
-        .join("xshare");
-    let mark = dir.join(name);
+        .join("xshare")
+        .join(name)
+}
+
+pub fn once(name: &str) -> bool {
+    let mark = marker(name);
     if mark.exists() {
         return false;
     }
-    std::fs::create_dir_all(&dir).is_ok() && std::fs::write(mark, b"").is_ok()
+    mark.parent()
+        .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+        && std::fs::write(mark, b"").is_ok()
 }

@@ -193,48 +193,77 @@ fn looks_like_link(text: &str) -> bool {
 
 /// GNOME: turn on the quick settings button of Sharing for this user, once
 /// (afterwards it is the user's choice, in Extensions).
-fn enable_shell_extension(env: &HashMap<String, String>) {
+/// Turns on the quick settings button of Sharing (GNOME Shell extension
+/// sharing@xeeonos.github.io) once per user: added to the user's
+/// enabled-extensions, which GNOME Shell follows at once. Once done, a
+/// marker remembers it, so turning it off in Extensions is respected.
+///
+/// The agent may start right at login, before GNOME Shell runs: it waits
+/// for GNOME Shell on the session bus (up to 5 minutes) in a thread.
+fn enable_shell_extension(bus: Connection) {
     const UUID: &str = "sharing@xeeonos.github.io";
-    let desktop = env.get("XDG_CURRENT_DESKTOP").cloned().unwrap_or_default();
-    if !desktop.contains("GNOME")
-        || !Path::new("/usr/share/gnome-shell/extensions")
-            .join(UUID)
-            .is_dir()
+    if !Path::new("/usr/share/gnome-shell/extensions")
+        .join(UUID)
+        .is_dir()
+        || user::done("shell-extension")
     {
         return;
     }
-    let Ok(out) = std::process::Command::new("gsettings")
-        .args(["get", "org.gnome.shell", "enabled-extensions"])
-        .output()
-    else {
-        return;
-    };
-    let list = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if list.contains(UUID) {
-        user::once("shell-extension");
-        return;
-    }
-    if !user::once("shell-extension") {
-        return;
-    }
-    // "@as []" or "['a', 'b']" -> the same list with ours at the end.
+    thread::spawn(move || {
+        let shell_running = || {
+            Proxy::new(
+                &bus,
+                "org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+            )
+            .and_then(|p| p.call::<_, _, bool>("NameHasOwner", &("org.gnome.Shell",)))
+            .unwrap_or(false)
+        };
+        let get = || {
+            std::process::Command::new("gsettings")
+                .args(["get", "org.gnome.shell", "enabled-extensions"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        };
+        for _ in 0..100 {
+            if !shell_running() {
+                thread::sleep(Duration::from_secs(3));
+                continue;
+            }
+            let Some(list) = get() else { break };
+            if !list.contains(UUID) {
+                let new = with_extension(&list, UUID);
+                let _ = std::process::Command::new("gsettings")
+                    .args(["set", "org.gnome.shell", "enabled-extensions", &new])
+                    .status();
+            }
+            let ok = get().is_some_and(|l| l.contains(UUID));
+            if ok {
+                user::once("shell-extension");
+            }
+            log!("quick settings button of Sharing turned on: {ok}");
+            return;
+        }
+        log!("quick settings button of Sharing: GNOME Shell not found");
+    });
+}
+
+/// "@as []" or "['a', 'b']" (gsettings) -> the same list with `uuid` last.
+fn with_extension(list: &str, uuid: &str) -> String {
     let inner = list
         .trim_start_matches("@as")
         .trim()
         .trim_start_matches('[')
         .trim_end_matches(']')
-        .trim()
-        .to_string();
-    let new = if inner.is_empty() {
-        format!("['{UUID}']")
+        .trim();
+    if inner.is_empty() {
+        format!("['{uuid}']")
     } else {
-        format!("[{inner}, '{UUID}']")
-    };
-    let ok = std::process::Command::new("gsettings")
-        .args(["set", "org.gnome.shell", "enabled-extensions", &new])
-        .status()
-        .is_ok_and(|s| s.success());
-    log!("quick settings button of Sharing turned on: {ok}");
+        format!("[{inner}, '{uuid}']")
+    }
 }
 
 fn show_in_folder(bus: &Connection, env: &HashMap<String, String>, path: &str) {
@@ -293,7 +322,7 @@ pub fn run() -> io::Result<()> {
     let conn = conn.ok_or_else(|| io::Error::other("the daemon does not answer"))?;
     conn.send(&json!({"hello": "agent"}))?;
     log!("agent of user {} ready", nix::unistd::getuid());
-    enable_shell_extension(&env);
+    enable_shell_extension(bus.clone());
 
     // The buttons of the notifications.
     {
@@ -521,6 +550,15 @@ fn notify(n: &Notifier, msg: &Value, base: &Path) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn extension_added_to_list() {
+        assert_eq!(super::with_extension("@as []", "x@y"), "['x@y']");
+        assert_eq!(
+            super::with_extension("['a', 'b']", "x@y"),
+            "['a', 'b', 'x@y']"
+        );
+    }
+
     use super::*;
 
     #[test]
