@@ -17,7 +17,7 @@ esac
 # old one, together.
 tags() {
     local repo token
-    for repo in ${XEEONOS_REPOSITORY:-xeeonos/xeeonos ivansollazzo/xeeonos}; do
+    for repo in ${XEEONOS_REPOSITORY:-xeeonos/os ivansollazzo/xeeonos}; do
         token=$(curl -sSf "https://ghcr.io/token?scope=repository:$repo:pull" 2>/dev/null | jq -r .token) || continue
         curl -sSfL -H "Authorization: Bearer $token" "https://ghcr.io/v2/$repo/tags/list?n=10000" |
             jq -r '.tags[]?' || true

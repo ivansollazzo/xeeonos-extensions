@@ -18,7 +18,7 @@ programma `xapp` (sorgente in `extensions/xapp/source/`, in Rust),
 il monitor di `~/Applications`, il tipo di file e le miniature. Quando
 funzionerà bene diventerà parte del sistema. Le ricette
 delle applicazioni ufficiali stanno nel repository
-[xeeonos-applications](https://github.com/ivansollazzo/xeeonos-applications).
+[xeeonos/xapp](https://github.com/xeeonos/xapp).
 
 ## Indice
 
@@ -884,7 +884,7 @@ e per `xapp build` `podman` o `docker`.
   toglie la voce dal menu e lascia i dati.
 - `xapp build` da una ricetta (pacchetti Arch in un container) e Firefox
   avviato nella sandbox: nella CI di
-  [xeeonos-applications](https://github.com/ivansollazzo/xeeonos-applications).
+  [xeeonos/xapp](https://github.com/xeeonos/xapp).
 - Il wizard da capo a fondo (workflow "xapp wizard", sulle pull request
   che toccano xapp): `--dir` con un programma del runner, la sua voce di
   menu e l'icona; `--aur` con `--yes` senza `--pkgbuild-ok` rifiutato;

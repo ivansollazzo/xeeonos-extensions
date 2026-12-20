@@ -3,7 +3,7 @@
 # changes (xapp-sync.path) and every 15 minutes (xapp-sync.timer).
 [Unit]
 Description=Applications of ~/Applications in the menu
-Documentation=https://github.com/ivansollazzo/xeeonos/blob/testing/docs/xapp.md
+Documentation=https://github.com/xeeonos/os/blob/testing/docs/xapp.md
 
 [Service]
 Type=oneshot

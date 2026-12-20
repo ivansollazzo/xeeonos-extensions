@@ -46,7 +46,7 @@ for n in $names; do
     [[ -e extensions/$n/extension.conf ]] || { echo "no extension $n" >&2; exit 1; }
 done
 if [[ ${SKIP_PUBLISHED:-} == yes ]]; then
-    repo=${GITHUB_REPOSITORY:-ivansollazzo/xeeonos-extensions}
+    repo=${GITHUB_REPOSITORY:-xeeonos/extensions}
     repo=${repo,,}
     token=$(curl -sSf "https://ghcr.io/token?scope=repository:$repo:pull" | jq -r .token)
     published=$(curl -sSfL -H "Authorization: Bearer $token" "https://ghcr.io/v2/$repo/tags/list?n=10000" |

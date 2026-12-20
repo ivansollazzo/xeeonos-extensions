@@ -19,11 +19,11 @@ version=${1:?usage: fetch-system.sh [--boot] <version> <output dir>}
 out=${2:?output dir missing}
 mkdir -p "$out"
 
-# XeeonOS is published at ghcr.io/xeeonos/xeeonos since the move to the
+# XeeonOS is published at ghcr.io/xeeonos/os since the move to the
 # organization (December 2026); the versions from before are only at the old
 # address.
 manifest=
-for repo in ${XEEONOS_REPOSITORY:-xeeonos/xeeonos ivansollazzo/xeeonos}; do
+for repo in ${XEEONOS_REPOSITORY:-xeeonos/os ivansollazzo/xeeonos}; do
     token=$(curl -sSf "https://ghcr.io/token?scope=repository:$repo:pull" 2>/dev/null | jq -r .token) || continue
     auth=(-H "Authorization: Bearer $token")
     manifest=$(curl -sSfL "${auth[@]}" \
