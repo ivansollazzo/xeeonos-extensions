@@ -17,14 +17,21 @@ if [[ ${1:-} == --boot ]]; then
 fi
 version=${1:?usage: fetch-system.sh [--boot] <version> <output dir>}
 out=${2:?output dir missing}
-repo=${XEEONOS_REPOSITORY:-ivansollazzo/xeeonos}
 mkdir -p "$out"
 
-token=$(curl -sSf "https://ghcr.io/token?scope=repository:$repo:pull" | jq -r .token)
-auth=(-H "Authorization: Bearer $token")
-manifest=$(curl -sSfL "${auth[@]}" \
-    -H "Accept: application/vnd.oci.image.manifest.v1+json" \
-    "https://ghcr.io/v2/$repo/manifests/$version")
+# XeeonOS is published at ghcr.io/xeeonos/xeeonos since the move to the
+# organization (December 2026); the versions from before are only at the old
+# address.
+manifest=
+for repo in ${XEEONOS_REPOSITORY:-xeeonos/xeeonos ivansollazzo/xeeonos}; do
+    token=$(curl -sSf "https://ghcr.io/token?scope=repository:$repo:pull" 2>/dev/null | jq -r .token) || continue
+    auth=(-H "Authorization: Bearer $token")
+    manifest=$(curl -sSfL "${auth[@]}" \
+        -H "Accept: application/vnd.oci.image.manifest.v1+json" \
+        "https://ghcr.io/v2/$repo/manifests/$version") && break
+    manifest=
+done
+[[ -n $manifest ]] || { echo "XeeonOS $version is not published" >&2; exit 1; }
 
 wanted=("xeeonos_$version.pkgdb.tar.zst" "xeeonos_$version.build.txt")
 if [[ $boot == yes ]]; then
