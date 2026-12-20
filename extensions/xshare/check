@@ -1,0 +1,17 @@
+# Paths that must be in the image (tools/ext/check.sh of the XeeonOS repository).
+usr/bin/xshare
+usr/lib/systemd/system/xshared.service
+usr/lib/systemd/system/xshare-agent@.service
+usr/lib/sysusers.d/xshare.conf
+usr/share/polkit-1/rules.d/50-xshare.rules
+usr/lib/xeeonos/extensions/xshare/setup
+usr/lib/xeeonos/extensions/xshare/cleanup
+usr/bin/xshare-window
+usr/share/applications/org.xeeonos.Sharing.desktop
+usr/share/xshare/icons/org.xeeonos.Sharing.svg
+usr/share/xshare/icons/hicolor/scalable/actions/xshare-share-symbolic.svg
+usr/share/gnome-shell/extensions/sharing@xeeonos.github.io/extension.js
+usr/share/gnome-shell/extensions/sharing@xeeonos.github.io/metadata.json
+usr/share/nautilus-python/extensions/xshare.py
+usr/share/kio/servicemenus/xshare.desktop
+usr/share/nemo/actions/xshare.nemo_action

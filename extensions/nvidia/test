@@ -1,5 +1,5 @@
 # Run as root in a XeeonOS virtual machine with the extension on
-# (tools/boot-check.sh). No NVIDIA card there: the driver is in place for
+# (tools/ext/boot-check.sh of the XeeonOS repository). No NVIDIA card there: the driver is in place for
 # the running kernel, and Nouveau would not load.
 module=$(modinfo -n nvidia)
 resolved=$(readlink -e "$module")

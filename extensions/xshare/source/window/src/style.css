@@ -1,0 +1,56 @@
+/* Sharing: the few things libadwaita has no class for. */
+.circle {
+  border-radius: 9999px;
+  background-color: alpha(currentColor, 0.08);
+}
+.circle.add {
+  background: none;
+  border: 2px dashed alpha(currentColor, 0.28);
+}
+.device-tile {
+  padding: 14px 6px 12px 6px;
+  border-radius: 14px;
+  min-width: 104px;
+}
+.device-tile:hover {
+  background-color: alpha(currentColor, 0.06);
+}
+.device-tile.busy .circle {
+  box-shadow: inset 0 0 0 3px alpha(@accent_bg_color, 0.85);
+}
+.device-name {
+  font-weight: 700;
+}
+.thumb {
+  border-radius: 8px;
+  background-color: alpha(currentColor, 0.07);
+}
+.what-card {
+  padding: 12px;
+}
+.mono {
+  font-family: monospace;
+}
+.qr-box {
+  background-color: white;
+  border-radius: 14px;
+  padding: 18px;
+  box-shadow: 0 0 0 1px alpha(black, 0.08);
+}
+.pin-entry {
+  font-family: monospace;
+  font-size: 22pt;
+  letter-spacing: 8px;
+}
+.pin-entry text {
+  margin: 8px 0;
+}
+.status-dot {
+  color: #2ec27e;
+}
+.drop-hint {
+  box-shadow: inset 0 0 0 2px @accent_bg_color;
+}
+.stop-button {
+  color: @destructive_color;
+}

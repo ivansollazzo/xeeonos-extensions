@@ -1,5 +1,5 @@
 # Run as root in a XeeonOS virtual machine with the extension on
-# (tools/boot-check.sh). Fails on the first command that fails.
+# (tools/ext/boot-check.sh of the XeeonOS repository). Fails on the first command that fails.
 gamemoded --version
 test -f /usr/lib/systemd/user/gamemoded.service
 # The scheduler is running (BPF loading is slow without KVM: up to 2 min).

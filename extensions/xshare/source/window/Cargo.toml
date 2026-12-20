@@ -1,0 +1,19 @@
+# xshare-window: the window of Sharing (GTK 4 and libadwaita): devices
+# nearby, send, PIN, add by address, text and links, share via link with a
+# QR code, the incoming request, the history and the preferences. It talks
+# to the service like the command line does (xshare's library).
+[package]
+name = "xshare-window"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+xshare = { path = ".." }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+# Messages from the threads that talk to the service, into the main loop.
+async-channel = "2"
+# The QR code of a share via link.
+qrcode = { version = "0.14", default-features = false }
+serde_json = "1"

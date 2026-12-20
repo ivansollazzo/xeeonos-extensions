@@ -1,4 +1,4 @@
-# Paths that must be in the image (tools/check.sh).
+# Paths that must be in the image (tools/ext/check.sh of the XeeonOS repository).
 usr/lib/xeeonos/opt/rocm
 usr/bin/rocminfo
 usr/bin/rocm-smi
