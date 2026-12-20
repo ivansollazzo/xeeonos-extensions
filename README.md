@@ -1,6 +1,6 @@
 # XeeonOS extensions
 
-The optional system extensions of [XeeonOS](https://github.com/xeeonos/os):
+The optional system extensions of [XeeonOS](https://github.com/xeeonos/core):
 `systemd-sysext` images (`.xext`) that lay extra software over the sealed
 `/usr`, turned on with `sudo xctl extensions enable <name>`. The extensions included
 in the system image (flatpak, printing) live in the main repository.

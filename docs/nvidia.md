@@ -1,6 +1,6 @@
 # NVIDIA (driver and CUDA)
 
-Two optional system extensions (see [extensions.md](https://github.com/xeeonos/os/blob/testing/docs/extensions.md)),
+Two optional system extensions (see [extensions.md](https://github.com/xeeonos/core/blob/testing/docs/extensions.md)),
 from the same Arch snapshot as the system:
 
 | Extension | What | Needs |

@@ -13,15 +13,11 @@ case $channel in
     stable) pattern='^[0-9]{2}\.[0-9]{1,2}\.[0-9]+$' ;;
     *) echo "unknown channel: $channel" >&2; exit 2 ;;
 esac
-# The tags at the organization's address (since December 2026) and at the
-# old one, together.
 tags() {
-    local repo token
-    for repo in ${XEEONOS_REPOSITORY:-xeeonos/os ivansollazzo/xeeonos}; do
-        token=$(curl -sSf "https://ghcr.io/token?scope=repository:$repo:pull" 2>/dev/null | jq -r .token) || continue
-        curl -sSfL -H "Authorization: Bearer $token" "https://ghcr.io/v2/$repo/tags/list?n=10000" |
-            jq -r '.tags[]?' || true
-    done
+    local repo=${XEEONOS_REPOSITORY:-xeeonos/core} token
+    token=$(curl -sSf "https://ghcr.io/token?scope=repository:$repo:pull" | jq -r .token)
+    curl -sSfL -H "Authorization: Bearer $token" "https://ghcr.io/v2/$repo/tags/list?n=10000" |
+        jq -r '.tags[]?'
 }
 latest=$(tags | grep -E "$pattern" | sort -V | tail -n 1 || true)
 if [[ -z $latest ]]; then

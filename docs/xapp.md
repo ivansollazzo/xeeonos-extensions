@@ -766,7 +766,7 @@ scompattato): come `--url`, senza download. La cartella è montata in sola
 lettura nel container; nome e versione vengono dal suo nome, l'id è
 `org.xeeonos.app.<nome>` (`--id` per sceglierlo). Nella ricetta la
 sorgente è la cartella, con il percorso assoluto: per conservare la
-ricetta, o metterla in xeeonos-applications, la cartella va dentro la
+ricetta, o metterla in xeeonos/xapp, la cartella va dentro la
 ricetta e il percorso diventa relativo.
 
 Con `--aur <pacchetto>`:
@@ -899,7 +899,7 @@ e per `xapp build` `podman` o `docker`.
 - **Domande al momento dell'uso** invece che all'avvio.
 - **Dialoghi grafici** invece che da terminale.
 - **security-context-v1** di Wayland, se Mutter lo supporterà.
-- **Chiave XeeonOS** per le app ufficiali di xeeonos-applications (la
+- **Chiave XeeonOS** per le app ufficiali di xeeonos/xapp (la
   pubblica in `/usr/lib/xapp/trusted.d/`, la privata come segreto della
   CI), e rotazione delle chiavi.
 - **Dipendenze AUR di pacchetti AUR**: oggi `--aur` si ferma e le

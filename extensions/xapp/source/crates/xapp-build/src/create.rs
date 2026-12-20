@@ -7,7 +7,7 @@
 //! package that installing it brings, from which it proposes the
 //! permissions (PipeWire: sound; libcamera: camera; ...). The user confirms
 //! each permission; the result is a recipe directory, `recipe.json`, to read,
-//! keep (xeeonos-applications) and build with `xapp build`.
+//! keep (xeeonos/xapp) and build with `xapp build`.
 //!
 //! From an archive the application's authors publish (`--url https://...`,
 //! e.g. Firefox from mozilla.org) it downloads it, records its SHA-256,
