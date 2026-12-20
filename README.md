@@ -80,7 +80,7 @@ it is made from that version's own package list and Arch snapshot.
 
    For a stable release the XeeonOS repository already builds, tries and
    publishes every extension with the system (if it may write to the
-   package `xeeonos-extensions`); here only the missing ones are built.
+   package `extensions`); here only the missing ones are built.
 
 Changes to this repository go through pull requests, as usual: their CI
 builds and tries the extensions they change (all of them when `tools/` or the
@@ -126,7 +126,7 @@ tools/fetch-system.sh --boot <version> sys/      # + the system images
   signal of a new build).
 - A ruleset on `testing`, `stable` requiring the check
   "Build and check the extensions".
-- The package `xeeonos-extensions` on ghcr.io public, after the first
+- The package `extensions` on ghcr.io public, after the first
   publication (xctl downloads without logging in).
 
 Branches = channels, as in the main repository: `testing` (the default
