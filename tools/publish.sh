@@ -5,13 +5,15 @@
 # tools/index.sh then lists it in what xctl reads, <repository>:<version>.
 #
 # Usage: tools/publish.sh <version> <name> <out dir>
-# Needs: oras, logged in to ghcr.io; GITHUB_REPOSITORY.
+# Needs: oras, logged in to ghcr.io; REGISTRIES (tools/publish-setup.sh: every
+# address to publish at), or else GITHUB_REPOSITORY.
 set -euo pipefail
 version=${1:?usage: publish.sh <version> <name> <out dir>}
 name=${2:?name missing}
 out=${3:?out dir missing}
-repo=ghcr.io/${GITHUB_REPOSITORY,,}
 cd "$out"
-oras push "$repo:$version.$name" --artifact-type application/vnd.xeeonos.extension.v1 \
-    "xeeonos_$version.$name.xext" "$name.conf"
-echo "Published $repo:$version.$name"
+for repo in ${REGISTRIES:-ghcr.io/${GITHUB_REPOSITORY,,}}; do
+    oras push "$repo:$version.$name" --artifact-type application/vnd.xeeonos.extension.v1 \
+        "xeeonos_$version.$name.xext" "$name.conf"
+    echo "Published $repo:$version.$name"
+done

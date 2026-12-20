@@ -69,11 +69,15 @@ it is made from that version's own package list and Arch snapshot.
    with KVM (`boot-check.sh`: xctl downloads it from a signed source and
    turns it on, then after a restart its own `test` runs).
 3. Each one is **published** by its own job as soon as it is green, as
-   `ghcr.io/ivansollazzo/xeeonos-extensions:<version>.<name>`, then the list
+   `ghcr.io/xeeonos/xeeonos-extensions:<version>.<name>`, then the list
    of all the ones published for that version, signed with the XeeonOS
-   update key, goes to `ghcr.io/ivansollazzo/xeeonos-extensions:<version>`:
+   update key, goes to `ghcr.io/xeeonos/xeeonos-extensions:<version>`:
    that is what `xctl` reads (the workflow **Indice estensioni** makes it
-   again by hand). An extension that fails is simply not available for that
+   again by hand). Everything is also published at the old address,
+   `ghcr.io/ivansollazzo/xeeonos-extensions`, for the XeeonOS versions
+   released before the move to the organization `xeeonos` (needs the secret
+   `XEEONOS_GHCR_TOKEN`, a classic token with `write:packages`;
+   `tools/publish-setup.sh`). An extension that fails is simply not available for that
    version yet; "Re-run failed jobs" builds only that one again. At an
    update, `xctl` waits for the extensions turned on to be published for the
    new version.
