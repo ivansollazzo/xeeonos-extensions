@@ -506,7 +506,7 @@ fn actions(app: &adw::Application, ui: &Rc<Ui>) {
                     .developer_name("XeeonOS")
                     .version(env!("CARGO_PKG_VERSION"))
                     .comments("Send files, folders and links to the devices nearby. Compatible with LocalSend.")
-                    .website("https://github.com/ivansollazzo/xeeonos-extensions")
+                    .website("https://github.com/xeeonos/extensions")
                     .license_type(gtk::License::Gpl30)
                     .build();
                 about.present(Some(&ui.window));

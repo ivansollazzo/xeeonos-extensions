@@ -1,6 +1,6 @@
 # Gaming
 
-Optional system extension `gaming` (see [extensions.md](https://github.com/ivansollazzo/xeeonos/blob/testing/docs/extensions.md)):
+Optional system extension `gaming` (see [extensions.md](https://github.com/xeeonos/core/blob/testing/docs/extensions.md)):
 better performance in games. The games themselves come from Flathub
 (Steam, Heroic, Lutris in GNOME Software), and so do MangoHud and
 Gamescope (as Flatpak extensions of those apps).

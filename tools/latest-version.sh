@@ -8,7 +8,7 @@
 # Usage: tools/latest-version.sh <channel>
 set -euo pipefail
 channel=${1:?usage: latest-version.sh <channel>}
-repo=${XEEONOS_REPOSITORY:-ivansollazzo/xeeonos}
+repo=${XEEONOS_REPOSITORY:-xeeonos/core}
 case $channel in
     testing) pattern="^[0-9]{2}\.[0-9]{1,2}-$channel\.[0-9]+$" ;;
     stable) pattern='^[0-9]{2}\.[0-9]{1,2}\.[0-9]+$' ;;

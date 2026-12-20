@@ -5,7 +5,7 @@
 # the files sent are handed over open by `xshare send`.
 [Unit]
 Description=Sharing with the devices nearby (LocalSend)
-Documentation=https://github.com/ivansollazzo/xeeonos-extensions/blob/testing/docs/xshare.md
+Documentation=https://github.com/xeeonos/extensions/blob/testing/docs/xshare.md
 Wants=network-online.target
 After=network-online.target
 
