@@ -1,15 +1,54 @@
 #!/bin/sh
-# The extension arrives during the boot (xctl extensions activate), when udev may
-# already have loaded the stock i2c-piix4 and psmouse: load the patched ones
+# The extension arrives during the boot (xctl extensions activate). udev may
+# have loaded the stock i2c_piix4, psmouse or rmi_smbus before it (since
+# xeeonos#79 the extensions come before udev's pass over the devices, but an
+# older system, or a race, can still get there first): load the patched ones
 # instead. psmouse goes first and comes back last, so the touchpad and the
-# TrackPoint come back on the new transport.
+# TrackPoint come back on the new transport (RMI4 over SMBus).
+# Every step is written to the journal (journalctl -b -u xeeonos-t14-touchpad).
+# The boot goes on whatever happens: the touchpad then still works over PS/2.
+
+# Loaded, and not ours: the patched modules are built out of tree (taint O).
+stock() {
+    [ -e "/sys/module/$1" ] && ! grep -q O "/sys/module/$1/taint" 2>/dev/null
+}
+
+# A module that is still busy (psmouse while it sets up the TrackPoint) can
+# refuse to go: try again for up to 5 seconds.
+unload() {
+    [ -e "/sys/module/$1" ] || return 0
+    i=0
+    while ! out=$(modprobe -r "$1" 2>&1); do
+        i=$((i + 1))
+        if [ "$i" -ge 10 ]; then
+            echo "$1: could not unload the stock module: $out"
+            return 1
+        fi
+        sleep 0.5
+    done
+    echo "$1: stock module unloaded"
+}
+
+swap=no
 for m in i2c_piix4 psmouse rmi_smbus; do
-    if [ -e /sys/module/$m ] && ! grep -q O /sys/module/$m/taint 2>/dev/null; then
-        modprobe -r psmouse rmi_smbus 2>/dev/null
-        modprobe -r i2c_piix4 2>/dev/null || echo "i2c_piix4 is in use: the patched one loads at the next start"
-        break
+    if stock "$m"; then
+        echo "$m: the stock module is loaded"
+        swap=yes
     fi
 done
-modprobe i2c_piix4 2>/dev/null
-modprobe psmouse 2>/dev/null
+if [ "$swap" = yes ]; then
+    unload psmouse
+    unload rmi_smbus
+    stock i2c_piix4 && { unload i2c_piix4 || echo "i2c_piix4: the patched one loads at the next start"; }
+fi
+modprobe i2c_piix4 || echo "i2c_piix4: could not load it"
+modprobe psmouse || echo "psmouse: could not load it"
+
+for m in i2c_piix4 psmouse rmi_smbus; do
+    if stock "$m"; then
+        echo "$m: STILL the stock module (the touchpad stays on PS/2 until the next start)"
+    elif [ -e "/sys/module/$m" ]; then
+        echo "$m: patched module in use"
+    fi
+done
 exit 0

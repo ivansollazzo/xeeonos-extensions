@@ -2,9 +2,8 @@ name: Indice estensioni
 
 # The signed list of the extensions published for one XeeonOS version,
 # ghcr.io/<this repository>:<version>, which xctl reads (tools/index.sh).
-# Started by each extension the workflow "Build" publishes; also by hand.
-# Runs one at a time per version; a waiting run replaced by a newer one is
-# no loss, since every run lists all the extensions published so far.
+# The workflow "Build" makes it itself after publishing; this one is for
+# doing it again by hand. It always lists all the extensions published so far.
 on:
   workflow_dispatch:
     inputs:
@@ -19,6 +18,10 @@ concurrency:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   index:
     name: Signed list for ${{ inputs.version }}
@@ -29,7 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Sign and publish the list
+      - name: oras and the signing key
         env:
           VERSION: ${{ inputs.version }}
           SIGNING_KEY_ARMORED: ${{ secrets.XEEONOS_SIGNING_KEY }}
@@ -43,13 +46,9 @@ jobs:
             echo "::error::XEEONOS_SIGNING_KEY is not set in this repository: nothing published"
             exit 1
           fi
-          export GNUPGHOME=$RUNNER_TEMP/release-gnupg
-          mkdir -m 700 "$GNUPGHOME"
-          gpg --batch --import <<< "$SIGNING_KEY_ARMORED"
-          export SIGNING_KEY=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/ { print $10; exit }')
+          tools/publish-setup.sh
 
-          curl -sSL https://github.com/oras-project/oras/releases/download/v1.3.0/oras_1.3.0_linux_amd64.tar.gz |
-            tar -xz -C "$RUNNER_TEMP" oras
-          export PATH=$RUNNER_TEMP:$PATH
-          oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
-          tools/index.sh "$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: The signed list
+        env:
+          VERSION: ${{ inputs.version }}
+        run: tools/index.sh "$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"

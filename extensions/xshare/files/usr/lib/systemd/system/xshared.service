@@ -1,0 +1,51 @@
+# Sharing (xshare, docs/xshare.md of xeeonos-extensions): the LocalSend v2
+# service, always in the background. It runs as the user xshare and cannot
+# see the homes: the files received are created by the agent of the user at
+# the computer (xshare-agent@<uid>.service), which hands them over open, and
+# the files sent are handed over open by `xshare send`.
+[Unit]
+Description=Sharing with the devices nearby (LocalSend)
+Documentation=https://github.com/ivansollazzo/xeeonos-extensions/blob/testing/docs/xshare.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/xshare daemon
+User=xshare
+Group=xshare
+# /var/lib/xshare: settings, certificate and key. /run/xshare: the socket
+# of the agents and of the command line.
+StateDirectory=xshare
+StateDirectoryMode=0700
+RuntimeDirectory=xshare
+RuntimeDirectoryMode=0755
+Restart=on-failure
+RestartSec=2s
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

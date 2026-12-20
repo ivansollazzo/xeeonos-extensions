@@ -1,4 +1,4 @@
-# Paths that must be in the image (tools/check.sh).
+# Paths that must be in the image (tools/ext/check.sh of the XeeonOS repository).
 usr/lib/xeeonos/opt/rocm/bin/hipcc
 usr/bin/hipcc
 usr/include/stdio.h

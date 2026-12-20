@@ -1,4 +1,4 @@
-# Paths that must be in the image (tools/check.sh).
+# Paths that must be in the image (tools/ext/check.sh of the XeeonOS repository).
 usr/bin/podman
 usr/share/factory/etc/containers/policy.json
 usr/share/factory/etc/containers/registries.conf | usr/share/containers/registries.conf

@@ -1,0 +1,139 @@
+name: Extension
+
+# One optional system extension, built and tried on one XeeonOS version, and
+# published as soon as it is green (publish): only this repository builds and
+# publishes the optional extensions (xeeonos builds only its included ones).
+# Called by build.yml, one job per extension.
+#
+# Steps: the system's package list and Arch snapshot, the extension built
+# with tools/ext/mkext.sh of the XeeonOS repository (the one build tool for
+# extensions), its image checked (tools/ext/check.sh), then tried in a
+# virtual machine (tools/ext/boot-check.sh). The result (the .xext file and
+# manifest) is uploaded as the artifact extension-<name>. With publish, it is
+# then pushed on its own (tools/publish.sh) and the signed list xctl reads is
+# made again (tools/index.sh): it does not wait for the other extensions.
+#
+# Permissions and secrets: those of build.yml (contents and actions read,
+# packages write; secrets: inherit, for XEEONOS_SIGNING_KEY).
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: XeeonOS version
+        type: string
+        required: true
+      name:
+        description: The extension
+        type: string
+        required: true
+      xeeonos-ref:
+        description: Commit or branch of the XeeonOS repository to take the tools from
+        type: string
+        required: true
+      extensions-ref:
+        description: Commit or branch of xeeonos-extensions to build
+        type: string
+        required: true
+      publish:
+        description: Publish the extension when it is green
+        type: boolean
+        default: false
+
+jobs:
+  extension:
+    name: ${{ inputs.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      VERSION: ${{ inputs.version }}
+      NAME: ${{ inputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/xeeonos
+          ref: ${{ inputs.xeeonos-ref }}
+          path: xeeonos
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/xeeonos-extensions
+          ref: ${{ inputs.extensions-ref }}
+          path: xeeonos-extensions
+          persist-credentials: false
+
+      - name: Disk space (rocm-sdk is several GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo mkdir -p /mnt/work
+          sudo chown "$(id -u):$(id -g)" /mnt/work
+          echo "WORK=/mnt/work" >> "$GITHUB_ENV"
+          df -h / /mnt
+
+      - uses: ./xeeonos/.github/actions/vm-tools
+        with:
+          packages: erofs-utils
+
+      - name: The system (published)
+        run: xeeonos-extensions/tools/fetch-system.sh --boot "$VERSION" "$WORK/system"
+
+      - name: The package list and the Arch snapshot of the system
+        run: |
+          zstd -d -q "$WORK/system/xeeonos_$VERSION.pkgdb.tar.zst" -o "$WORK/pkgdb.tar"
+          snapshot=$(sed -n 's/^SNAPSHOT=//p' "$WORK/system/xeeonos_$VERSION.build.txt")
+          echo "SNAPSHOT=$snapshot" >> "$GITHUB_ENV"
+          echo "XeeonOS $VERSION, Arch snapshot $snapshot" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Package cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: pkgcache
+          key: packages-${{ env.SNAPSHOT }}-${{ inputs.name }}-${{ hashFiles(format('xeeonos-extensions/extensions/{0}/extension.conf', inputs.name)) }}
+          restore-keys: packages-${{ env.SNAPSHOT }}-${{ inputs.name }}-
+
+      - name: Build
+        run: |
+          mkdir -p pkgcache
+          MKEXT_WORK=$WORK/mkext MKEXT_CACHE=pkgcache \
+            xeeonos/tools/ext/mkext.sh xeeonos-extensions "$WORK/pkgdb.tar" "$VERSION" "$SNAPSHOT" "$WORK/out" \
+            $(xeeonos/tools/ext/requires.sh xeeonos-extensions "$NAME") "$NAME"
+          sudo rm -rf "$WORK/mkext"
+          ls -lh "$WORK/out"
+
+      - name: Check the image
+        run: xeeonos/tools/ext/check.sh xeeonos-extensions "$VERSION" "$WORK/out" "$NAME" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Try it on XeeonOS (virtual machine)
+        run: xeeonos/tools/ext/boot-check.sh xeeonos-extensions "$VERSION" "$NAME" "$WORK/out" "$WORK/system"
+
+      # Only the extension itself (those it needs are built here to try it,
+      # and published by their own job).
+      - name: Keep the result
+        run: |
+          mkdir -p "$WORK/result"
+          mv "$WORK/out/xeeonos_$VERSION.$NAME.xext" "$WORK/out/$NAME.conf" "$WORK/result/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-${{ inputs.name }}
+          path: ${{ env.WORK }}/result/
+          retention-days: 3
+          compression-level: 0
+
+      - name: Publish it (oras and the signing key)
+        if: inputs.publish
+        working-directory: xeeonos-extensions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_KEY_ARMORED: ${{ secrets.XEEONOS_SIGNING_KEY }}
+        run: |
+          if [[ -z $SIGNING_KEY_ARMORED ]]; then
+            echo "::error::XEEONOS_SIGNING_KEY is not set: nothing published"
+            exit 1
+          fi
+          tools/publish-setup.sh
+      - name: Publish it, then the signed list
+        if: inputs.publish
+        working-directory: xeeonos-extensions
+        run: |
+          tools/publish.sh "$VERSION" "$NAME" "$WORK/result" | tee -a "$GITHUB_STEP_SUMMARY"
+          tools/index.sh "$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,5 +1,5 @@
 # Run as root in a XeeonOS virtual machine with the extension on
-# (tools/boot-check.sh). Fails on the first command that fails.
+# (tools/ext/boot-check.sh of the XeeonOS repository). Fails on the first command that fails.
 cd "$(mktemp -d)"
 printf '#include <stdio.h>\nint main(void) { puts("built"); return 0; }\n' > hello.c
 gcc -o hello hello.c

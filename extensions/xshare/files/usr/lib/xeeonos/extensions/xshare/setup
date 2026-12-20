@@ -1,0 +1,5 @@
+#!/bin/sh
+# Setup= of the extension xshare: the LocalSend port open in the firewall
+# (TCP for the transfers, UDP for the devices announcing themselves).
+xctl firewall allow 53317/tcp
+xctl firewall allow 53317/udp

@@ -18,8 +18,10 @@ in the system image (flatpak, printing) live in the main repository.
 | `thermald` | Intel's thermal daemon: keeps Intel processors cool before they slow down |
 | `tlp` | TLP, power saving for laptops tuned by hand (`/etc/tlp.conf`); replaces the GNOME power modes while on |
 | `gaming` | Better performance in games: GameMode, the scx_lavd CPU scheduler, no split-lock slowdown, see [docs/gaming.md](docs/gaming.md) |
+| `steam-devices` | Controllers and VR headsets for Steam from Flathub (the device rules a Flatpak cannot bring) |
 | `dev-tools` | GCC, make, autotools, CMake, Meson, Ninja, GDB and the system headers, to build programs on the system itself |
 | `thinkpad-t14-amd-touchpad` | Touchpad of the ThinkPad T14/P14s AMD and E495 over SMBus (patched kernel modules), see [docs/thinkpad-t14-amd-touchpad.md](docs/thinkpad-t14-amd-touchpad.md) |
+| `xshare` | Sharing: send and receive files, folders, text and links with the devices nearby, compatible with LocalSend (phones, tablets, computers); "Share…" in the file managers, a window, share via link with a QR code, a button in the GNOME quick settings; see [docs/xshare.md](docs/xshare.md) |
 
 ## What can be an extension
 
@@ -31,6 +33,10 @@ Only what needs to be part of the system itself:
 - **hardware runtimes** that applications use from the system (e.g. `rocm`);
 - **the basic developer tools** (`dev-tools`): the compiler and build tools
   with the system's own headers, for building small things in place.
+- **a system service with its desktop side** (`xshare`): Sharing runs as a
+  system service with its own user and firewall port, and an agent for the
+  user at the computer, and its window and file manager menus; for now it lives here until it
+  becomes part of the system.
 
 Not an extension:
 
@@ -50,18 +56,26 @@ it is made from that version's own package list and Arch snapshot.
 1. XeeonOS publishes a build (testing, or a stable release)
    with its package list, and tells this repository.
 2. The workflow **Build** starts by itself: one job per extension, side by
-   side. Each one is built against that version (`tools/mkext.sh`), its image
-   is checked (`tools/check.sh`), and it is tried on that very XeeonOS in a
-   virtual machine with KVM (`tools/boot-check.sh`: xctl downloads it from a
-   signed source and turns it on, then after a restart its own `test` runs).
-3. Each extension that is green is **published at once**, without waiting for
-   the others, as `ghcr.io/ivansollazzo/xeeonos-extensions:<version>.<name>`.
-   The workflow **Indice estensioni** then lists all the ones published for
-   that version, signed with the XeeonOS update key, in
-   `ghcr.io/ivansollazzo/xeeonos-extensions:<version>`: that is what `xctl`
-   reads. An extension that fails is simply not available for that version
-   yet; "Re-run failed jobs" builds only that one again. At an update, `xctl`
-   waits for the extensions turned on to be published for the new version.
+   side (`.github/workflows/extension.yml`, with the tools in `tools/ext/` of
+   the XeeonOS repository). Only this repository builds and publishes the
+   optional extensions; XeeonOS builds only its included ones. Each
+   one is built against that version (`mkext.sh`), its image is checked
+   (`check.sh`), and it is tried on that very XeeonOS in a virtual machine
+   with KVM (`boot-check.sh`: xctl downloads it from a signed source and
+   turns it on, then after a restart its own `test` runs).
+3. Each one is **published** by its own job as soon as it is green, as
+   `ghcr.io/ivansollazzo/xeeonos-extensions:<version>.<name>`, then the list
+   of all the ones published for that version, signed with the XeeonOS
+   update key, goes to `ghcr.io/ivansollazzo/xeeonos-extensions:<version>`:
+   that is what `xctl` reads (the workflow **Indice estensioni** makes it
+   again by hand). An extension that fails is simply not available for that
+   version yet; "Re-run failed jobs" builds only that one again. At an
+   update, `xctl` waits for the extensions turned on to be published for the
+   new version.
+
+   For a stable release the XeeonOS repository already builds, tries and
+   publishes every extension with the system (if it may write to the
+   package `xeeonos-extensions`); here only the missing ones are built.
 
 Changes to this repository go through pull requests, as usual: their CI
 builds and tries the extensions they change (all of them when `tools/` or the
@@ -84,17 +98,19 @@ One directory per extension in `extensions/<name>/`:
   `KeepDevelopment=`, `Reinstall=`;
 - `files/`: files of its own (only under `/usr`);
 - `build.sh` (optional): an extra build step, run in the Arch container;
-- `check`: paths that must be in the image (`tools/check.sh`);
+- `check`: paths that must be in the image (`check.sh`);
 - `test` (optional): commands run as root on XeeonOS with the extension on
-  (`tools/boot-check.sh`); the first one that fails fails the test.
+  (`boot-check.sh`); the first one that fails fails the test.
+
+By hand, with the XeeonOS repository next to this one (`../xeeonos`):
 
 ```
 tools/fetch-system.sh <version> sys/             # the system's package list
 zstd -d sys/xeeonos_<version>.pkgdb.tar.zst -o pkgdb.tar
-tools/mkext.sh pkgdb.tar <version> <snapshot> out [name...]
-tools/check.sh <version> out [name...]
+../xeeonos/tools/ext/mkext.sh . pkgdb.tar <version> <snapshot> out [name...]
+../xeeonos/tools/ext/check.sh . <version> out [name...]
 tools/fetch-system.sh --boot <version> sys/      # + the system images
-tools/boot-check.sh <version> <name> out sys/    # needs qemu, ovmf, mtools
+../xeeonos/tools/ext/boot-check.sh . <version> <name> out sys/   # qemu, ovmf, mtools
 ```
 
 ## Setup (once)

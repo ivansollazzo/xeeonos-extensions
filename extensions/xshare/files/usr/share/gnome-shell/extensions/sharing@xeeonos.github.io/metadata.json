@@ -1,0 +1,8 @@
+{
+    "uuid": "sharing@xeeonos.github.io",
+    "name": "Sharing",
+    "description": "Sharing (xshare) in the quick settings: who can send you files, at a click. Part of the XeeonOS extension xshare.",
+    "shell-version": ["48", "49", "50", "51"],
+    "url": "https://github.com/ivansollazzo/xeeonos-extensions",
+    "version": 1
+}
