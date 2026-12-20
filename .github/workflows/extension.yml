@@ -125,7 +125,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNING_KEY_ARMORED: ${{ secrets.XEEONOS_SIGNING_KEY }}
-          GHCR_TOKEN: ${{ secrets.XEEONOS_GHCR_TOKEN }}
         run: |
           if [[ -z $SIGNING_KEY_ARMORED ]]; then
             echo "::error::XEEONOS_SIGNING_KEY is not set: nothing published"

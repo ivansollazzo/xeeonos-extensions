@@ -182,7 +182,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNING_KEY_ARMORED: ${{ secrets.XEEONOS_SIGNING_KEY }}
-          GHCR_TOKEN: ${{ secrets.XEEONOS_GHCR_TOKEN }}
         run: tools/publish-setup.sh
 
       - name: The signed list xctl reads
