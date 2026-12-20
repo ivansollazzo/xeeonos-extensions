@@ -20,7 +20,7 @@ defaults:
     shell: bash
 
 env:
-  # The snapshot of the recipes in xeeonos/xapp.
+  # The snapshot of the recipes in xeeonos/xapplications.
   SNAPSHOT: 2026/11/13
   # An AUR application with a menu entry, built from source (meson, GTK 3),
   # whose dependencies are all in the snapshot.

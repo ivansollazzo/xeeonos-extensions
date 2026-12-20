@@ -37,7 +37,7 @@ Only what needs to be part of the system itself:
 - **the system support for a kind of application** (`xapp`): the sandbox,
   the menu and the double click for `.xapp` files. The applications
   themselves are not here: they are files, made in
-  [xeeonos/xapp](https://github.com/xeeonos/xapp).
+  [xeeonos/xapplications](https://github.com/xeeonos/xapplications).
 - **a system service with its desktop side** (`xshare`): Sharing runs as a
   system service with its own user and firewall port, and an agent for the
   user at the computer, and its window and file manager menus; for now it lives here, like `xapp`, until it
