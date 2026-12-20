@@ -32,7 +32,7 @@ on:
         type: string
         required: true
       extensions-ref:
-        description: Commit or branch of xeeonos-extensions to build
+        description: Commit or branch of xeeonos/extensions to build
         type: string
         required: true
       publish:
@@ -53,13 +53,13 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/core
           ref: ${{ inputs.xeeonos-ref }}
-          path: xeeonos
+          path: core
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.repository_owner }}/extensions
           ref: ${{ inputs.extensions-ref }}
-          path: xeeonos-extensions
+          path: extensions
           persist-credentials: false
 
       - name: Disk space (rocm-sdk is several GB)
@@ -75,7 +75,7 @@ jobs:
           packages: erofs-utils
 
       - name: The system (published)
-        run: xeeonos-extensions/tools/fetch-system.sh --boot "$VERSION" "$WORK/system"
+        run: extensions/tools/fetch-system.sh --boot "$VERSION" "$WORK/system"
 
       - name: The package list and the Arch snapshot of the system
         run: |
@@ -88,23 +88,23 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: pkgcache
-          key: packages-${{ env.SNAPSHOT }}-${{ inputs.name }}-${{ hashFiles(format('xeeonos-extensions/extensions/{0}/extension.conf', inputs.name)) }}
+          key: packages-${{ env.SNAPSHOT }}-${{ inputs.name }}-${{ hashFiles(format('extensions/extensions/{0}/extension.conf', inputs.name)) }}
           restore-keys: packages-${{ env.SNAPSHOT }}-${{ inputs.name }}-
 
       - name: Build
         run: |
           mkdir -p pkgcache
           MKEXT_WORK=$WORK/mkext MKEXT_CACHE=pkgcache \
-            xeeonos/tools/ext/mkext.sh xeeonos-extensions "$WORK/pkgdb.tar" "$VERSION" "$SNAPSHOT" "$WORK/out" \
-            $(xeeonos/tools/ext/requires.sh xeeonos-extensions "$NAME") "$NAME"
+            core/tools/ext/mkext.sh extensions "$WORK/pkgdb.tar" "$VERSION" "$SNAPSHOT" "$WORK/out" \
+            $(core/tools/ext/requires.sh extensions "$NAME") "$NAME"
           sudo rm -rf "$WORK/mkext"
           ls -lh "$WORK/out"
 
       - name: Check the image
-        run: xeeonos/tools/ext/check.sh xeeonos-extensions "$VERSION" "$WORK/out" "$NAME" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: core/tools/ext/check.sh extensions "$VERSION" "$WORK/out" "$NAME" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Try it on XeeonOS (virtual machine)
-        run: xeeonos/tools/ext/boot-check.sh xeeonos-extensions "$VERSION" "$NAME" "$WORK/out" "$WORK/system"
+        run: core/tools/ext/boot-check.sh extensions "$VERSION" "$NAME" "$WORK/out" "$WORK/system"
 
       # Only the extension itself (those it needs are built here to try it,
       # and published by their own job).
@@ -121,7 +121,7 @@ jobs:
 
       - name: Publish it (oras and the signing key)
         if: inputs.publish
-        working-directory: xeeonos-extensions
+        working-directory: extensions
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNING_KEY_ARMORED: ${{ secrets.XEEONOS_SIGNING_KEY }}
@@ -133,7 +133,7 @@ jobs:
           tools/publish-setup.sh
       - name: Publish it, then the signed list
         if: inputs.publish
-        working-directory: xeeonos-extensions
+        working-directory: extensions
         run: |
           tools/publish.sh "$VERSION" "$NAME" "$WORK/result" | tee -a "$GITHUB_STEP_SUMMARY"
           tools/index.sh "$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"

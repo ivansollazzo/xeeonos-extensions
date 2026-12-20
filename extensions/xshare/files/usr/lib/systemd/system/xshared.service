@@ -1,4 +1,4 @@
-# Sharing (xshare, docs/xshare.md of xeeonos-extensions): the LocalSend v2
+# Sharing (xshare, docs/xshare.md of xeeonos/extensions): the LocalSend v2
 # service, always in the background. It runs as the user xshare and cannot
 # see the homes: the files received are created by the agent of the user at
 # the computer (xshare-agent@<uid>.service), which hands them over open, and
