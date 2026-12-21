@@ -116,7 +116,7 @@ footer{margin-top:28px;color:var(--dim);font-size:13px;text-align:center}
 fn page(t: &Text, title: &str, sub: &str, body: &str) -> String {
     format!(
         "<!DOCTYPE html><html lang=\"{}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{}</title><style>{STYLE}</style></head><body><main><h1>{}</h1><p class=\"sub\">{}</p>{body}<footer>{}</footer></main></body></html>",
-        if t.is_it() { "it" } else { "en" },
+        t.code(),
         esc(title),
         esc(title),
         esc(sub),

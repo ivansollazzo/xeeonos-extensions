@@ -6,16 +6,17 @@ use crate::{service, util};
 use adw::prelude::*;
 use gtk::glib;
 use serde_json::{Value, json};
+use xshare::i18n::tr;
 
 pub fn open(app: &adw::Application, id: u64) {
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .default_width(460)
         .default_height(560)
-        .title("Incoming")
+        .title(tr("Incoming"))
         .build();
     let header = adw::HeaderBar::new();
-    header.set_title_widget(Some(&adw::WindowTitle::new("Incoming", "")));
+    header.set_title_widget(Some(&adw::WindowTitle::new(&tr("Incoming"), "")));
     let view = adw::ToolbarView::new();
     view.add_top_bar(&header);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -42,8 +43,10 @@ pub fn open(app: &adw::Application, id: u64) {
             None => {
                 let page = adw::StatusPage::builder()
                     .icon_name("xshare-share-symbolic")
-                    .title("Nothing Waiting")
-                    .description("This request was already answered, or it ran out of time.")
+                    .title(tr("Nothing Waiting"))
+                    .description(tr(
+                        "This request was already answered, or it ran out of time.",
+                    ))
                     .vexpand(true)
                     .build();
                 body.append(&page);
@@ -74,16 +77,12 @@ fn fill(window: &adw::ApplicationWindow, body: &gtk::Box, r: Value) {
     name.set_justify(gtk::Justification::Center);
     body.append(&name);
     let what = if download {
-        format!(
-            "Wants to download what you share via link · {}",
-            util::size(total)
-        )
+        tr("Wants to download what you share via link · {size}")
+            .replace("{size}", &util::size(total))
     } else {
-        format!(
-            "Wants to send you {} · {}",
-            util::count(files.len(), "file", "files"),
-            util::size(total)
-        )
+        tr("Wants to send you {files} · {size}")
+            .replace("{files}", &util::count(files.len(), "file"))
+            .replace("{size}", &util::size(total))
     };
     let sub = gtk::Label::new(Some(&what));
     sub.add_css_class("dim-label");
@@ -124,7 +123,7 @@ fn fill(window: &adw::ApplicationWindow, body: &gtk::Box, r: Value) {
     let fav = gtk::Switch::new();
     fav.set_valign(gtk::Align::Center);
     fav_box.append(&fav);
-    let fl = gtk::Label::new(Some("Add to favorites (next time, save right away)"));
+    let fl = gtk::Label::new(Some(&tr("Add to favorites (next time, save right away)")));
     fl.set_xalign(0.0);
     fl.set_wrap(true);
     fav_box.append(&fl);
@@ -136,9 +135,9 @@ fn fill(window: &adw::ApplicationWindow, body: &gtk::Box, r: Value) {
     buttons.set_halign(gtk::Align::Center);
     buttons.set_margin_top(22);
     buttons.set_homogeneous(true);
-    let no = gtk::Button::with_label("Decline");
+    let no = gtk::Button::with_label(&tr("Decline"));
     no.add_css_class("pill");
-    let yes = gtk::Button::with_label(if download { "Allow" } else { "Accept" });
+    let yes = gtk::Button::with_label(&tr(if download { "Allow" } else { "Accept" }));
     yes.add_css_class("pill");
     yes.add_css_class("suggested-action");
     buttons.append(&no);

@@ -1,8 +1,23 @@
 [Desktop Entry]
 Type=Application
 Name=Sharing
+Name[it]=Condivisione
+Name[de]=Freigabe
+Name[fr]=Partage
+Name[es]=Compartir
+Name[pt_BR]=Compartilhamento
 GenericName=File Sharing
+GenericName[it]=Condivisione file
+GenericName[de]=Dateifreigabe
+GenericName[fr]=Partage de fichiers
+GenericName[es]=Compartir archivos
+GenericName[pt_BR]=Compartilhamento de arquivos
 Comment=Send files, folders and text to devices nearby (LocalSend compatible)
+Comment[it]=Invia file, cartelle e testo ai dispositivi vicini (compatibile con LocalSend)
+Comment[de]=Dateien, Ordner und Text an Geräte in der Nähe senden (kompatibel mit LocalSend)
+Comment[fr]=Envoyer des fichiers, des dossiers et du texte aux appareils à proximité (compatible LocalSend)
+Comment[es]=Envía archivos, carpetas y texto a dispositivos cercanos (compatible con LocalSend)
+Comment[pt_BR]=Envie arquivos, pastas e texto para dispositivos próximos (compatível com LocalSend)
 Exec=xshare-window %F
 Icon=/usr/share/xshare/icons/org.xeeonos.Sharing.svg
 Terminal=false

@@ -7,10 +7,11 @@ use gtk::{gio, glib};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
+use xshare::i18n::tr;
 
 pub fn open(app: &adw::Application, parent: Option<&gtk::Window>) {
     let dialog = adw::PreferencesDialog::new();
-    dialog.set_title("Preferences");
+    dialog.set_title(&tr("Preferences"));
     dialog.set_search_enabled(false);
     dialog.set_content_width(600);
     dialog.set_content_height(720);
@@ -24,7 +25,7 @@ pub fn open(app: &adw::Application, parent: Option<&gtk::Window>) {
     glib::spawn_future_local(async move {
         match service::call(json!({"op": "status"})).await {
             Ok(s) => fill(&d, s),
-            Err(e) => util::error(&d, "Sharing Is Not Running", &e),
+            Err(e) => util::error(&d, &tr("Sharing Is Not Running"), &e),
         }
     });
 }
@@ -33,7 +34,7 @@ fn change(msg: Value, widget: &impl IsA<gtk::Widget>) {
     let w = widget.clone().upcast::<gtk::Widget>();
     glib::spawn_future_local(async move {
         if let Err(e) = service::call(msg).await {
-            util::error(&w, "Cannot Change It", &e);
+            util::error(&w, &tr("Cannot Change It"), &e);
         }
     });
 }
@@ -43,10 +44,10 @@ fn fill(dialog: &adw::PreferencesDialog, s: Value) {
 
     // This device.
     let device = adw::PreferencesGroup::builder()
-        .title("This Device")
+        .title(tr("This Device"))
         .build();
     let name = adw::EntryRow::builder()
-        .title("Name")
+        .title(tr("Name"))
         .text(s["alias"].as_str().unwrap_or(""))
         .show_apply_button(true)
         .build();
@@ -58,7 +59,7 @@ fn fill(dialog: &adw::PreferencesDialog, s: Value) {
     }
     device.add(&name);
     let folder_row = adw::ActionRow::builder()
-        .title("Save Received Files In")
+        .title(tr("Save Received Files In"))
         .build();
     let folder_button = gtk::Button::new();
     folder_button.add_css_class("flat");
@@ -83,7 +84,7 @@ fn fill(dialog: &adw::PreferencesDialog, s: Value) {
         let label = folder_label.clone();
         folder_button.connect_clicked(move |_| {
             let chooser = gtk::FileDialog::builder()
-                .title("Save Received Files In")
+                .title(tr("Save Received Files In"))
                 .initial_folder(&gio::File::for_path(xshare::user::folder()))
                 .build();
             let parent = d.root().and_downcast::<gtk::Window>();
@@ -94,7 +95,7 @@ fn fill(dialog: &adw::PreferencesDialog, s: Value) {
                 {
                     match xshare::user::set_folder(&p) {
                         Ok(()) => show(&label),
-                        Err(e) => util::error(&d, "Cannot Save It", &e.to_string()),
+                        Err(e) => util::error(&d, &tr("Cannot Save It"), &e.to_string()),
                     }
                 }
             });
@@ -104,11 +105,11 @@ fn fill(dialog: &adw::PreferencesDialog, s: Value) {
     folder_row.set_activatable_widget(Some(&folder_button));
     device.add(&folder_row);
     let who = adw::ComboRow::builder()
-        .title("Who Can Send You Files")
+        .title(tr("Who Can Send You Files"))
         .model(&gtk::StringList::new(&[
-            "No One",
-            "Everyone for 10 Minutes",
-            "Everyone on This Network",
+            &tr("No One"),
+            &tr("Everyone for 10 Minutes"),
+            &tr("Everyone on This Network"),
         ]))
         .build();
     who.set_selected(match s["visibility"].as_str() {
@@ -127,10 +128,12 @@ fn fill(dialog: &adw::PreferencesDialog, s: Value) {
     page.add(&device);
 
     // Security.
-    let security = adw::PreferencesGroup::builder().title("Security").build();
+    let security = adw::PreferencesGroup::builder()
+        .title(tr("Security"))
+        .build();
     let pin_on = adw::SwitchRow::builder()
-        .title("Ask for a PIN to Receive")
-        .subtitle("Who sends you something must enter it")
+        .title(tr("Ask for a PIN to Receive"))
+        .subtitle(tr("Who sends you something must enter it"))
         .active(s["pin"] == true)
         .build();
     let pin_row = adw::ActionRow::builder().title("PIN").build();
@@ -140,7 +143,7 @@ fn fill(dialog: &adw::PreferencesDialog, s: Value) {
     pin_label.add_css_class("mono");
     pin_label.add_css_class("title-4");
     pin_row.add_suffix(&pin_label);
-    let pin_change = gtk::Button::with_label("Change");
+    let pin_change = gtk::Button::with_label(&tr("Change"));
     pin_change.set_valign(gtk::Align::Center);
     pin_row.add_suffix(&pin_change);
     pin_row.set_visible(s["pin"] == true);
@@ -207,10 +210,12 @@ fn fill(dialog: &adw::PreferencesDialog, s: Value) {
     page.add(&security);
 
     // Favorites.
-    let favorites = adw::PreferencesGroup::builder().title("Favorites").build();
+    let favorites = adw::PreferencesGroup::builder()
+        .title(tr("Favorites"))
+        .build();
     let auto = adw::SwitchRow::builder()
-        .title("Save Right Away from Favorites")
-        .subtitle("No question and no PIN for these devices")
+        .title(tr("Save Right Away from Favorites"))
+        .subtitle(tr("No question and no PIN for these devices"))
         .active(s["autoAcceptFavorites"] != false)
         .build();
     {
@@ -223,8 +228,8 @@ fn fill(dialog: &adw::PreferencesDialog, s: Value) {
     let list: Vec<Value> = s["favorites"].as_array().cloned().unwrap_or_default();
     if list.is_empty() {
         let none = adw::ActionRow::builder()
-            .title("No favorites yet")
-            .subtitle("Accept a request with \u{201c}Add to favorites\u{201d}, or add a device by its address")
+            .title(tr("No favorites yet"))
+            .subtitle(tr("Accept a request with \u{201c}Add to favorites\u{201d}, or add a device by its address"))
             .build();
         none.add_css_class("dim-label");
         favorites.add(&none);
@@ -235,10 +240,12 @@ fn fill(dialog: &adw::PreferencesDialog, s: Value) {
             .title(glib::markup_escape_text(&alias).as_str())
             .build();
         if let Some(a) = f["address"].as_str() {
-            row.set_subtitle(&format!("{}, added by hand", a.trim_end_matches(":53317")));
+            row.set_subtitle(
+                &tr("{address}, added by hand").replace("{address}", a.trim_end_matches(":53317")),
+            );
         }
         row.add_prefix(&gtk::Image::from_icon_name("xshare-desktop-symbolic"));
-        let remove = gtk::Button::with_label("Remove");
+        let remove = gtk::Button::with_label(&tr("Remove"));
         remove.set_valign(gtk::Align::Center);
         let (d, r, g, fp) = (
             dialog.clone(),
@@ -256,15 +263,17 @@ fn fill(dialog: &adw::PreferencesDialog, s: Value) {
     page.add(&favorites);
 
     // Advanced.
-    let advanced = adw::PreferencesGroup::builder().title("Advanced").build();
-    let port = adw::ActionRow::builder().title("Port").build();
+    let advanced = adw::PreferencesGroup::builder()
+        .title(tr("Advanced"))
+        .build();
+    let port = adw::ActionRow::builder().title(tr("Port")).build();
     let port_label = gtk::Label::new(Some(&s["port"].to_string()));
     port_label.add_css_class("heading");
     port.add_suffix(&port_label);
     advanced.add(&port);
     let subnet = adw::SwitchRow::builder()
-        .title("Also Search Address by Address")
-        .subtitle("If the network blocks automatic discovery")
+        .title(tr("Also Search Address by Address"))
+        .subtitle(tr("If the network blocks automatic discovery"))
         .active(s["scanSubnet"] == true)
         .build();
     {
