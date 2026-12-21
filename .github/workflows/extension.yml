@@ -70,7 +70,7 @@ jobs:
           echo "WORK=/mnt/work" >> "$GITHUB_ENV"
           df -h / /mnt
 
-      - uses: ./xeeonos/.github/actions/vm-tools
+      - uses: ./core/.github/actions/vm-tools
         with:
           packages: erofs-utils
 
