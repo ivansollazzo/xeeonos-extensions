@@ -96,6 +96,7 @@ pub fn exchange(
     ip: IpAddr,
     port: u16,
     https: bool,
+    expect: Option<&str>,
     target: &str,
     content_type: &str,
     len: u64,
@@ -120,6 +121,18 @@ pub fn exchange(
             .peer_certificates()
             .and_then(|c| c.first())
             .map(|c| crate::tls::fingerprint(c));
+        // The device we mean to talk to: its certificate must be the one it
+        // announced, before anything is sent (files, texts, our info).
+        if let Some(expect) = expect
+            && !fingerprint
+                .as_deref()
+                .is_some_and(|f| f.eq_ignore_ascii_case(expect))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{ip} answered with another certificate than the device's"),
+            ));
+        }
         Box::new(s)
     } else {
         Box::new(tcp)
@@ -145,11 +158,13 @@ pub fn exchange(
 }
 
 /// A POST with a JSON body (or none).
+#[allow(clippy::too_many_arguments)]
 pub fn post_json(
     tls: &Arc<ClientConfig>,
     ip: IpAddr,
     port: u16,
     https: bool,
+    expect: Option<&str>,
     target: &str,
     json: Option<&serde_json::Value>,
     timeout: Duration,
@@ -160,6 +175,7 @@ pub fn post_json(
         ip,
         port,
         https,
+        expect,
         target,
         "application/json",
         data.len() as u64,

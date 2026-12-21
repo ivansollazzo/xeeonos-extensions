@@ -115,6 +115,14 @@ pub struct Daemon {
     connections: AtomicUsize,
 }
 
+/// The certificate fingerprint a device announced, checked on every
+/// connection that sends it something (HTTPS only; LocalSend peers announce
+/// one). A device found by its address alone has the fingerprint of the
+/// certificate it answered with then.
+fn expected(dev: &Device) -> Option<&str> {
+    (dev.https && !dev.fingerprint.is_empty()).then_some(dev.fingerprint.as_str())
+}
+
 fn random_token() -> String {
     let mut buf = [0u8; 16];
     if File::open("/dev/urandom")
@@ -326,6 +334,7 @@ impl Daemon {
             dev.ip,
             dev.port,
             dev.https,
+            None,
             &format!("{API}/register"),
             Some(&info),
             Duration::from_secs(5),
@@ -346,6 +355,7 @@ impl Daemon {
                 ip,
                 port,
                 https,
+                None,
                 &format!("{API}/register"),
                 Some(&info),
                 Duration::from_secs(5),
@@ -376,6 +386,7 @@ impl Daemon {
             ip,
             port,
             true,
+            None,
             &format!("{API}/register"),
             Some(&self.my_info(None)),
             Duration::from_millis(1500),
@@ -1612,6 +1623,7 @@ impl Daemon {
             dev.ip,
             dev.port,
             dev.https,
+            expected(&dev),
             &target,
             Some(&body),
             ASK_TIMEOUT + Duration::from_secs(60),
@@ -1640,6 +1652,7 @@ impl Daemon {
                                 dev.ip,
                                 dev.port,
                                 dev.https,
+                                expected(&dev),
                                 &target,
                                 "text/plain",
                                 bytes.len() as u64,
@@ -1814,6 +1827,7 @@ impl Daemon {
             dev.ip,
             dev.port,
             dev.https,
+            expected(dev),
             &target,
             Some(&body),
             ASK_TIMEOUT + Duration::from_secs(60),
@@ -1849,6 +1863,7 @@ impl Daemon {
                 dev.ip,
                 dev.port,
                 dev.https,
+                expected(dev),
                 &target,
                 "application/octet-stream",
                 *size,
@@ -1882,6 +1897,7 @@ impl Daemon {
                     dev.ip,
                     dev.port,
                     dev.https,
+                    expected(dev),
                     &format!("{API}/cancel?sessionId={}", http::encode(&session)),
                     None,
                     Duration::from_secs(5),
