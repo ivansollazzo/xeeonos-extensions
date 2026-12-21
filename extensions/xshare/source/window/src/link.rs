@@ -6,6 +6,7 @@ use adw::prelude::*;
 use gtk::{gdk, glib};
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use xshare::i18n::tr;
 
 /// The QR code of a text, as a picture (black on white, square modules).
 fn qr_texture(text: &str, px: usize) -> Option<gdk::MemoryTexture> {
@@ -46,7 +47,7 @@ pub fn open(app: &adw::Application, parent: Option<&adw::ApplicationWindow>, pat
     let mut list = Vec::new();
     for p in &paths {
         if let Err(e) = xshare::client::collect(p, "", &mut list) {
-            fail("Cannot Share", &e);
+            fail(&tr("Cannot Share"), &e);
             return;
         }
     }
@@ -62,7 +63,7 @@ pub fn open(app: &adw::Application, parent: Option<&adw::ApplicationWindow>, pat
     ) {
         Ok(x) => x,
         Err(e) => {
-            fail("Sharing Is Not Running", &e);
+            fail(&tr("Sharing Is Not Running"), &e);
             return;
         }
     };
@@ -71,7 +72,7 @@ pub fn open(app: &adw::Application, parent: Option<&adw::ApplicationWindow>, pat
         .application(app)
         .default_width(500)
         .default_height(660)
-        .title("Share via Link")
+        .title(tr("Share via Link"))
         .build();
     if let Some(p) = parent {
         window.set_transient_for(Some(p));
@@ -79,10 +80,10 @@ pub fn open(app: &adw::Application, parent: Option<&adw::ApplicationWindow>, pat
     }
     let header = adw::HeaderBar::new();
     header.set_title_widget(Some(&adw::WindowTitle::new(
-        "Share via Link",
+        &tr("Share via Link"),
         &format!(
             "{} · {}",
-            util::count(names.len(), "file", "files"),
+            util::count(names.len(), "file"),
             util::size(total)
         ),
     )));
@@ -102,9 +103,9 @@ pub fn open(app: &adw::Application, parent: Option<&adw::ApplicationWindow>, pat
     qr_box.append(&qr);
     body.append(&qr_box);
 
-    let hint = gtk::Label::new(Some(
+    let hint = gtk::Label::new(Some(&tr(
         "Scan the code or open the link in a browser.\nIt works on any phone or computer on your network, no app needed.",
-    ));
+    )));
     hint.set_justify(gtk::Justification::Center);
     hint.add_css_class("dim-label");
     hint.set_wrap(true);
@@ -116,7 +117,7 @@ pub fn open(app: &adw::Application, parent: Option<&adw::ApplicationWindow>, pat
     let url_row = adw::ActionRow::new();
     url_row.add_css_class("mono");
     url_row.add_prefix(&gtk::Image::from_icon_name("xshare-link-symbolic"));
-    let copy = gtk::Button::with_label("Copy");
+    let copy = gtk::Button::with_label(&tr("Copy"));
     copy.set_valign(gtk::Align::Center);
     url_row.add_suffix(&copy);
     links.append(&url_row);
@@ -126,12 +127,12 @@ pub fn open(app: &adw::Application, parent: Option<&adw::ApplicationWindow>, pat
     opts.add_css_class("boxed-list");
     opts.set_selection_mode(gtk::SelectionMode::None);
     let confirm = adw::SwitchRow::builder()
-        .title("Ask Before Each Download")
+        .title(tr("Ask Before Each Download"))
         .active(true)
         .build();
     let pin_row = adw::SwitchRow::builder()
-        .title("Protect with a PIN")
-        .subtitle("People who open the link must enter it")
+        .title(tr("Protect with a PIN"))
+        .subtitle(tr("People who open the link must enter it"))
         .build();
     opts.append(&confirm);
     opts.append(&pin_row);
@@ -141,13 +142,13 @@ pub fn open(app: &adw::Application, parent: Option<&adw::ApplicationWindow>, pat
     let dot = gtk::Label::new(Some("●"));
     dot.add_css_class("status-dot");
     status.append(&dot);
-    let status_label = gtk::Label::new(Some("Waiting for someone to open the link"));
+    let status_label = gtk::Label::new(Some(&tr("Waiting for someone to open the link")));
     status_label.set_xalign(0.0);
     status_label.set_wrap(true);
     status.append(&status_label);
     body.append(&status);
 
-    let stop = gtk::Button::with_label("Stop Sharing");
+    let stop = gtk::Button::with_label(&tr("Stop Sharing"));
     stop.add_css_class("pill");
     stop.add_css_class("stop-button");
     stop.set_halign(gtk::Align::Center);
@@ -187,7 +188,7 @@ pub fn open(app: &adw::Application, parent: Option<&adw::ApplicationWindow>, pat
         let window = window.clone();
         pin_row.connect_active_notify(move |r| {
             if !r.is_active() {
-                r.set_subtitle("People who open the link must enter it");
+                r.set_subtitle(&tr("People who open the link must enter it"));
                 let _ = conn.send(&json!({"op": "share-pin", "value": null}));
                 return;
             }
@@ -208,9 +209,9 @@ pub fn open(app: &adw::Application, parent: Option<&adw::ApplicationWindow>, pat
         let window = window.clone();
         copy.connect_clicked(move |b| {
             window.clipboard().set_text(&url_row.title());
-            b.set_label("Copied");
+            b.set_label(&tr("Copied"));
             let b = b.clone();
-            glib::timeout_add_seconds_local_once(2, move || b.set_label("Copy"));
+            glib::timeout_add_seconds_local_once(2, move || b.set_label(&tr("Copy")));
         });
     }
 
@@ -219,7 +220,11 @@ pub fn open(app: &adw::Application, parent: Option<&adw::ApplicationWindow>, pat
         while let Ok(m) = rx.recv().await {
             let Some(window) = weak.upgrade() else { break };
             if m["ok"] == false {
-                util::error(&window, "Cannot Share", m["error"].as_str().unwrap_or(""));
+                util::error(
+                    &window,
+                    &tr("Cannot Share"),
+                    m["error"].as_str().unwrap_or(""),
+                );
                 continue;
             }
             if let Some(urls) = m["urls"].as_array() {
@@ -261,9 +266,9 @@ fn downloads_text(m: &Value) -> String {
         .filter_map(|v| v.as_str())
         .collect();
     let times = match n {
-        0 => "Opened, not downloaded yet".to_string(),
-        1 => "Downloaded once".to_string(),
-        n => format!("Downloaded {n} times"),
+        0 => tr("Opened, not downloaded yet"),
+        1 => tr("Downloaded once"),
+        n => tr("Downloaded {n} times").replace("{n}", &n.to_string()),
     };
     if who.is_empty() {
         times

@@ -23,10 +23,50 @@ import {QuickMenuToggle, SystemIndicator} from 'resource:///org/gnome/shell/ui/q
 const ICON = '/usr/share/xshare/icons/hicolor/scalable/actions/xshare-share-symbolic.svg';
 const WINDOW = 'xshare-window';
 
+// The words of the button, in the languages of XeeonOS.
+const WORDS = {
+    en: {
+        sharing: 'Sharing', who: 'Who can send you files', off: 'No One', '10min': 'Everyone for 10 Minutes',
+        everyone: 'Everyone on This Network', everyoneShort: 'Everyone', open: 'Open Sharing', left: '%d min left',
+    },
+    it: {
+        sharing: 'Condivisione', who: 'Chi può inviarti file', off: 'Nessuno', '10min': 'Tutti per 10 minuti',
+        everyone: 'Tutti su questa rete', everyoneShort: 'Tutti', open: 'Apri Condivisione', left: 'ancora %d min',
+    },
+    de: {
+        sharing: 'Freigabe', who: 'Wer dir Dateien senden kann', off: 'Niemand', '10min': 'Alle für 10 Minuten',
+        everyone: 'Alle in diesem Netzwerk', everyoneShort: 'Alle', open: 'Freigabe öffnen', left: 'noch %d Min.',
+    },
+    fr: {
+        sharing: 'Partage', who: 'Qui peut vous envoyer des fichiers', off: 'Personne', '10min': 'Tout le monde pendant 10 minutes',
+        everyone: 'Tout le monde sur ce réseau', everyoneShort: 'Tout le monde', open: 'Ouvrir Partage', left: 'encore %d min',
+    },
+    es: {
+        sharing: 'Compartir', who: 'Quién puede enviarte archivos', off: 'Nadie', '10min': 'Todos durante 10 minutos',
+        everyone: 'Todos en esta red', everyoneShort: 'Todos', open: 'Abrir Compartir', left: 'quedan %d min',
+    },
+    // pt_BR (GLib also gives "pt").
+    pt: {
+        sharing: 'Compartilhamento', who: 'Quem pode enviar arquivos para você', off: 'Ninguém', '10min': 'Todos por 10 minutos',
+        everyone: 'Todos nesta rede', everyoneShort: 'Todos', open: 'Abrir Compartilhamento', left: 'faltam %d min',
+    },
+};
+
+function words() {
+    for (const name of GLib.get_language_names()) {
+        const lang = name.split(/[_.@]/)[0];
+        if (WORDS[lang])
+            return WORDS[lang];
+    }
+    return WORDS.en;
+}
+
+const W = words();
+
 const CHOICES = [
-    ['off', 'No One'],
-    ['10min', 'Everyone for 10 Minutes'],
-    ['everyone', 'Everyone on This Network'],
+    ['off', W.off],
+    ['10min', W['10min']],
+    ['everyone', W.everyone],
 ];
 
 const SHELL_XML = `
@@ -70,13 +110,13 @@ const SharingToggle = GObject.registerClass(
 class SharingToggle extends QuickMenuToggle {
     constructor() {
         super({
-            title: 'Sharing',
+            title: W.sharing,
             gicon: Gio.icon_new_for_string(ICON),
             toggleMode: false,
         });
         this._state = {visibility: 'off', until: null};
 
-        this.menu.setHeader(Gio.icon_new_for_string(ICON), 'Sharing', 'Who can send you files');
+        this.menu.setHeader(Gio.icon_new_for_string(ICON), W.sharing, W.who);
         this._items = {};
         for (const [value, label] of CHOICES) {
             const item = new PopupMenu.PopupMenuItem(label);
@@ -93,7 +133,7 @@ class SharingToggle extends QuickMenuToggle {
             this._items[value] = item;
         }
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        this.menu.addAction('Open Sharing', () => {
+        this.menu.addAction(W.open, () => {
             Main.panel.closeQuickSettings();
             try {
                 Gio.Subprocess.new([WINDOW], Gio.SubprocessFlags.NONE);
@@ -130,17 +170,17 @@ class SharingToggle extends QuickMenuToggle {
         const temporary = visibility === 'temporary' && until;
         this.checked = visibility !== 'off';
         if (temporary)
-            this.subtitle = `${minutesLeft(until)} min left`;
+            this.subtitle = W.left.replace('%d', minutesLeft(until));
         else if (visibility === 'everyone')
-            this.subtitle = 'Everyone';
+            this.subtitle = W.everyoneShort;
         else
-            this.subtitle = 'No One';
+            this.subtitle = W.off;
         const current = temporary ? '10min' : visibility;
         for (const [value, item] of Object.entries(this._items)) {
             item.setOrnament(value === current
                 ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
             item._left.text = value === '10min' && temporary
-                ? `${minutesLeft(until)} min left` : '';
+                ? W.left.replace('%d', minutesLeft(until)) : '';
         }
     }
 

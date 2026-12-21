@@ -1,0 +1,499 @@
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: xshare\n"
+"Language: es\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Sharing"
+msgstr "Compartir"
+
+msgid "Accept"
+msgstr "Aceptar"
+
+msgid "Decline"
+msgstr "Rechazar"
+
+msgid "Allow"
+msgstr "Permitir"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Open"
+msgstr "Abrir"
+
+msgid "Copy"
+msgstr "Copiar"
+
+msgid "Open in Browser"
+msgstr "Abrir en el navegador"
+
+msgid "Show in Folder"
+msgstr "Mostrar en la carpeta"
+
+msgid "Wants to send you {name} ({size})"
+msgstr "Quiere enviarte {name} ({size})"
+
+msgid "Wants to send you {n} files ({size})"
+msgstr "Quiere enviarte {n} archivos ({size})"
+
+msgid "Wants to download what you share via link ({files})"
+msgstr "Quiere descargar lo que compartes con un enlace ({files})"
+
+msgid "1 file · {size}"
+msgstr "1 archivo · {size}"
+
+msgid "{n} files · {size}"
+msgstr "{n} archivos · {size}"
+
+msgid "Waiting for {peer}"
+msgstr "Esperando a {peer}"
+
+msgid "{files} · they need to accept on their device"
+msgstr "{files} · tiene que aceptar en su dispositivo"
+
+msgid "Sending to {peer}"
+msgstr "Enviando a {peer}"
+
+msgid "{pct}% · {done} of {total}"
+msgstr "{pct} % · {done} de {total}"
+
+msgid "Sent to {peer}"
+msgstr "Enviado a {peer}"
+
+msgid "Text sent to {peer}"
+msgstr "Texto enviado a {peer}"
+
+msgid "{peer} declined"
+msgstr "{peer} lo ha rechazado"
+
+msgid "{peer} asks for a PIN"
+msgstr "{peer} pide un PIN"
+
+msgid "{peer} is busy receiving"
+msgstr "{peer} ya está recibiendo"
+
+msgid "Sending to {peer} failed"
+msgstr "No se ha podido enviar a {peer}"
+
+msgid "Receiving from {peer} failed"
+msgstr "No se ha podido recibir de {peer}"
+
+msgid "Receiving from {peer}"
+msgstr "Recibiendo de {peer}"
+
+msgid "file {i} of {n} · {pct}%"
+msgstr "archivo {i} de {n} · {pct} %"
+
+msgid "Received 1 file from {peer}"
+msgstr "1 archivo recibido de {peer}"
+
+msgid "Received {n} files from {peer}"
+msgstr "{n} archivos recibidos de {peer}"
+
+msgid "Saved in {folder} · {size}"
+msgstr "Guardado en {folder} · {size}"
+
+msgid "Transfer cancelled"
+msgstr "Transferencia cancelada"
+
+msgid "{peer} sent you a link"
+msgstr "{peer} te ha enviado un enlace"
+
+msgid "{peer} sent you a text"
+msgstr "{peer} te ha enviado un texto"
+
+msgid "Shared from {alias}"
+msgstr "Compartido desde {alias}"
+
+msgid "Sharing · compatible with LocalSend"
+msgstr "Compartir · compatible con LocalSend"
+
+msgid "Download"
+msgstr "Descargar"
+
+msgid "Enter the PIN shown on the computer that shares."
+msgstr "Escribe el PIN que muestra el ordenador que comparte."
+
+msgid "That PIN is not right."
+msgstr "Ese PIN no es correcto."
+
+msgid "Nothing is being shared right now."
+msgstr "Ahora no se comparte nada."
+
+msgid "The computer that shares declined."
+msgstr "El ordenador que comparte lo ha rechazado."
+
+#. Translators: the decimal separator, "." in English.
+msgid "decimal-separator"
+msgstr ","
+
+msgid "Add…"
+msgstr "Añadir…"
+
+msgid "By IP address"
+msgstr "Por dirección IP"
+
+msgid "Add a device by its address"
+msgstr "Añadir un dispositivo por su dirección"
+
+msgid "{device} Asks for a PIN"
+msgstr "{device} pide un PIN"
+
+msgid ""
+"Enter the PIN shown in the Sharing (or LocalSend) settings on that device."
+msgstr ""
+"Escribe el PIN que aparece en los ajustes de Compartir (o de LocalSend) en "
+"ese dispositivo."
+
+msgid "Send"
+msgstr "Enviar"
+
+msgid "Save"
+msgstr "Guardar"
+
+msgid "Add Device"
+msgstr "Añadir dispositivo"
+
+msgid ""
+"The IP address of the device, as Sharing or LocalSend shows it on that "
+"device."
+msgstr ""
+"La dirección IP del dispositivo, como la muestra Compartir o LocalSend en "
+"ese dispositivo."
+
+msgid "Port"
+msgstr "Puerto"
+
+msgid "Add to Favorites"
+msgstr "Añadir a favoritos"
+
+msgid "Add"
+msgstr "Añadir"
+
+msgid "Text or Link"
+msgstr "Texto o enlace"
+
+msgid "Today"
+msgstr "Hoy"
+
+msgid "Yesterday"
+msgstr "Ayer"
+
+msgid "Received from {peer}"
+msgstr "Recibido de {peer}"
+
+msgid "Declined · from {peer}"
+msgstr "Rechazado · de {peer}"
+
+msgid "Declined by {peer}"
+msgstr "Rechazado por {peer}"
+
+msgid "Cancelled · {peer}"
+msgstr "Cancelado · {peer}"
+
+msgid "{peer} was busy"
+msgstr "{peer} estaba ocupado"
+
+msgid "Failed · from {peer}"
+msgstr "Fallido · de {peer}"
+
+msgid "Failed · to {peer}"
+msgstr "Fallido · a {peer}"
+
+msgid "History"
+msgstr "Historial"
+
+msgid "Clear"
+msgstr "Borrar"
+
+msgid "No History Yet"
+msgstr "Aún no hay historial"
+
+msgid "What you send and receive will be listed here."
+msgstr "Lo que envíes y recibas aparecerá aquí."
+
+msgid "Clear the History?"
+msgstr "¿Borrar el historial?"
+
+msgid "The files stay where they are; only this list is cleared."
+msgstr "Los archivos se quedan donde están; solo se borra esta lista."
+
+msgid "Text"
+msgstr "Texto"
+
+msgid "This text is no longer in the history."
+msgstr "Este texto ya no está en el historial."
+
+msgid "From {peer}"
+msgstr "De {peer}"
+
+msgid "Copied"
+msgstr "Copiado"
+
+msgid "Cannot Share"
+msgstr "No se puede compartir"
+
+msgid "Sharing Is Not Running"
+msgstr "Compartir no está en ejecución"
+
+msgid "Share via Link"
+msgstr "Compartir con un enlace"
+
+msgid ""
+"Scan the code or open the link in a browser.\n"
+"It works on any phone or computer on your network, no app needed."
+msgstr ""
+"Escanea el código o abre el enlace en un navegador.\n"
+"Funciona en cualquier teléfono u ordenador de tu red, sin aplicaciones."
+
+msgid "Ask Before Each Download"
+msgstr "Preguntar antes de cada descarga"
+
+msgid "Protect with a PIN"
+msgstr "Proteger con un PIN"
+
+msgid "People who open the link must enter it"
+msgstr "Quien abra el enlace tiene que escribirlo"
+
+msgid "Waiting for someone to open the link"
+msgstr "Esperando a que alguien abra el enlace"
+
+msgid "Stop Sharing"
+msgstr "Dejar de compartir"
+
+msgid "Opened, not downloaded yet"
+msgstr "Abierto, aún no descargado"
+
+msgid "Downloaded once"
+msgstr "Descargado una vez"
+
+msgid "Downloaded {n} times"
+msgstr "Descargado {n} veces"
+
+msgid "Preferences"
+msgstr "Preferencias"
+
+msgid "Cannot Change It"
+msgstr "No se puede cambiar"
+
+msgid "This Device"
+msgstr "Este dispositivo"
+
+msgid "Name"
+msgstr "Nombre"
+
+msgid "Save Received Files In"
+msgstr "Guardar los archivos recibidos en"
+
+msgid "Cannot Save It"
+msgstr "No se puede guardar"
+
+msgid "Who Can Send You Files"
+msgstr "Quién puede enviarte archivos"
+
+msgid "No One"
+msgstr "Nadie"
+
+msgid "Everyone for 10 Minutes"
+msgstr "Todos durante 10 minutos"
+
+msgid "Everyone on This Network"
+msgstr "Todos en esta red"
+
+msgid "Security"
+msgstr "Seguridad"
+
+msgid "Ask for a PIN to Receive"
+msgstr "Pedir un PIN para recibir"
+
+msgid "Who sends you something must enter it"
+msgstr "Quien te envíe algo tiene que escribirlo"
+
+msgid "Change"
+msgstr "Cambiar"
+
+msgid "Favorites"
+msgstr "Favoritos"
+
+msgid "Save Right Away from Favorites"
+msgstr "Guardar enseguida lo de favoritos"
+
+msgid "No question and no PIN for these devices"
+msgstr "Sin preguntas ni PIN para estos dispositivos"
+
+msgid "No favorites yet"
+msgstr "Aún no hay favoritos"
+
+msgid ""
+"Accept a request with “Add to favorites”, or add a device by its address"
+msgstr ""
+"Acepta una solicitud con «Añadir a favoritos», o añade un dispositivo por su"
+" dirección"
+
+msgid "{address}, added by hand"
+msgstr "{address}, añadido a mano"
+
+msgid "Remove"
+msgstr "Quitar"
+
+msgid "Advanced"
+msgstr "Avanzado"
+
+msgid "Also Search Address by Address"
+msgstr "Buscar también dirección por dirección"
+
+msgid "If the network blocks automatic discovery"
+msgstr "Si la red bloquea la detección automática"
+
+msgid "Incoming"
+msgstr "Entrante"
+
+msgid "Nothing Waiting"
+msgstr "Nada en espera"
+
+msgid "This request was already answered, or it ran out of time."
+msgstr "Esta solicitud ya se ha respondido o ha caducado."
+
+msgid "Wants to download what you share via link · {size}"
+msgstr "Quiere descargar lo que compartes con un enlace · {size}"
+
+msgid "Wants to send you {files} · {size}"
+msgstr "Quiere enviarte {files} · {size}"
+
+msgid "Add to favorites (next time, save right away)"
+msgstr "Añadir a favoritos (la próxima vez, guardar enseguida)"
+
+msgid "Share"
+msgstr "Compartir"
+
+msgid "Nothing chosen yet"
+msgstr "Aún no hay nada elegido"
+
+msgid "Add files, a folder or a text with +, or drag them here"
+msgstr "Añade archivos, una carpeta o un texto con +, o arrástralos aquí"
+
+msgid "Link"
+msgstr "Enlace"
+
+msgid "Drag more files here to add them"
+msgstr "Arrastra aquí más archivos para añadirlos"
+
+msgid "About Sharing"
+msgstr "Acerca de Compartir"
+
+msgid "Main Menu"
+msgstr "Menú principal"
+
+msgid "Add Files…"
+msgstr "Añadir archivos…"
+
+msgid "Add Folder…"
+msgstr "Añadir carpeta…"
+
+msgid "Text or Link…"
+msgstr "Texto o enlace…"
+
+msgid "Paste from Clipboard"
+msgstr "Pegar desde el portapapeles"
+
+msgid "Nearby Devices"
+msgstr "Dispositivos cercanos"
+
+msgid ""
+"Don't see a device? It must be on the same network. Phones and other systems"
+" need LocalSend open."
+msgstr ""
+"¿No ves un dispositivo? Tiene que estar en la misma red. Los teléfonos y "
+"otros sistemas necesitan LocalSend abierto."
+
+msgid "Sharing is not running: {e}"
+msgstr "Compartir no está en ejecución: {e}"
+
+msgid "Add Files"
+msgstr "Añadir archivos"
+
+msgid "Add Folder"
+msgstr "Añadir carpeta"
+
+msgid "Nothing to paste"
+msgstr "Nada que pegar"
+
+msgid ""
+"Send files, folders and links to the devices nearby. Compatible with "
+"LocalSend."
+msgstr ""
+"Envía archivos, carpetas y enlaces a los dispositivos cercanos. Compatible "
+"con LocalSend."
+
+msgid "Add something to share first"
+msgstr "Primero añade algo para compartir"
+
+msgid "Cannot Send"
+msgstr "No se puede enviar"
+
+msgid "Waiting…"
+msgstr "Esperando…"
+
+msgid "That PIN is not right"
+msgstr "Ese PIN no es correcto"
+
+msgid "{alias} declined"
+msgstr "{alias} lo ha rechazado"
+
+msgid "{alias} is busy receiving, try again in a moment"
+msgstr "{alias} ya está recibiendo, inténtalo de nuevo en un momento"
+
+msgid "Cannot Send to {alias}"
+msgstr "No se puede enviar a {alias}"
+
+msgid "Something went wrong."
+msgstr "Algo ha salido mal."
+
+msgid "{name} added"
+msgstr "{name} añadido"
+
+msgid "Device"
+msgstr "Dispositivo"
+
+msgid "Cannot Add the Device"
+msgstr "No se puede añadir el dispositivo"
+
+msgid "No Sharing or LocalSend device answers at {address} ({e})."
+msgstr "Ningún dispositivo Compartir o LocalSend responde en {address} ({e})."
+
+msgid "1 photo"
+msgstr "1 foto"
+
+msgid "{n} photos"
+msgstr "{n} fotos"
+
+msgid "1 folder"
+msgstr "1 carpeta"
+
+msgid "{n} folders"
+msgstr "{n} carpetas"
+
+msgid "1 file"
+msgstr "1 archivo"
+
+msgid "{n} files"
+msgstr "{n} archivos"
+
+msgid "Phone"
+msgstr "Teléfono"
+
+msgid "Browser"
+msgstr "Navegador"
+
+msgid "Computer"
+msgstr "Ordenador"
+
+msgid "{first} and 1 more"
+msgstr "{first} y 1 más"
+
+msgid "{first} and {n} more"
+msgstr "{first} y {n} más"
