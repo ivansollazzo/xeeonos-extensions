@@ -13,12 +13,19 @@ It is written for XeeonOS but depends on nothing of it beyond the firewall
 hooks: any Linux distribution with systemd, polkit and a desktop that shows
 freedesktop notifications (GNOME, KDE Plasma, Cinnamon, Xfce, MATE...) can run it.
 
-The interface is in English only for now.
+The interface speaks the languages of XeeonOS: English, Italian, German,
+French, Spanish and Portuguese (Brazil); "Sharing" is "Condivisione",
+"Freigabe", "Partage", "Compartir", "Compartilhamento". The translations
+are `source/po/<language>.po`, built into the program (no files to install).
+After changing texts, in the XeeonOS repository:
+`tools/po-extract.py xshare po/xshare.pot src/*.rs window/src/*.rs` (from
+`source/`), then `msgmerge --update` each `.po`. The GNOME Shell button and the
+Files menu have their own small tables (`WORDS`).
 
 ## What the user sees
 
 - **"Share…" in the file manager** (right click on files or folders):
-  Files (Nautilus, through `python-nautilus`), Dolphin and Nemo. It opens
+  Files (Nautilus, through `python-nautilus`). It opens
   the **Sharing window**: what is being sent (thumbnails, "+" to add files,
   folders, a text or link, or the clipboard; drag and drop works too) and
   the devices nearby. A click on a device sends; the window closes and one
@@ -99,7 +106,11 @@ The interface is in English only for now.
   presented as client certificate when sending (LocalSend on iPhone requires
   it and checks it against the announced fingerprint)
   (`/var/lib/xshare/cert.pem`); the fingerprint other devices see is its
-  SHA-256, as in LocalSend. Settings: `/var/lib/xshare/config.json`, shared
+  SHA-256, as in LocalSend. Sending checks the other side the same way:
+  every connection that sends something (the request, each file, a text)
+  must show the certificate whose fingerprint the device announced, or
+  nothing is sent ("answered with another certificate than the device's").
+  Settings: `/var/lib/xshare/config.json`, shared
   by the users of the computer; only root or the user at the computer may
   change them.
 - **Firewall.** Turning the extension on opens 53317/tcp and 53317/udp
@@ -164,12 +175,12 @@ service: one thread per connection):
 | `history.rs` | the history |
 | `share.rs` | share via link: the shared files and the browser pages |
 | `user.rs` | per-user settings (received folder) |
-| `i18n.rs` | the texts of the notifications and pages (English) |
+| `i18n.rs` | the translations (po/), the texts of the notifications and pages |
 | `window/` | `xshare-window`: the GTK 4 / libadwaita windows |
 
 Outside the code, in `files/`: the GNOME Shell extension
 (`usr/share/gnome-shell/extensions/sharing@xeeonos.github.io/`), the file
-manager menus (`nautilus-python/`, `kio/servicemenus/`, `nemo/actions/`),
+manager menu (`nautilus-python/`),
 the app entry and the icons (`usr/share/xshare/icons/`).
 
 `build.sh` checks format, clippy and unit tests and builds it in the Arch

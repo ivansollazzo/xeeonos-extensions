@@ -3,6 +3,7 @@
 
 use adw::prelude::*;
 use gtk::glib;
+use xshare::i18n::tr;
 
 fn pin_entry() -> gtk::Entry {
     let e = gtk::Entry::new();
@@ -29,8 +30,10 @@ fn digits_only(e: &gtk::Entry, button_ok: impl Fn(bool) + 'static) {
 /// "<device> asks for a PIN": the PIN, or None.
 pub async fn ask_pin(parent: &impl IsA<gtk::Widget>, device: &str, icon: &str) -> Option<String> {
     let d = adw::AlertDialog::new(
-        Some(&format!("{device} Asks for a PIN")),
-        Some("Enter the PIN shown in the Sharing (or LocalSend) settings on that device."),
+        Some(&tr("{device} Asks for a PIN").replace("{device}", device)),
+        Some(&tr(
+            "Enter the PIN shown in the Sharing (or LocalSend) settings on that device.",
+        )),
     );
     let b = gtk::Box::new(gtk::Orientation::Vertical, 12);
     let top = crate::util::circle_icon(icon, 56, "device");
@@ -38,8 +41,8 @@ pub async fn ask_pin(parent: &impl IsA<gtk::Widget>, device: &str, icon: &str) -
     let e = pin_entry();
     b.append(&e);
     d.set_extra_child(Some(&b));
-    d.add_response("cancel", "Cancel");
-    d.add_response("send", "Send");
+    d.add_response("cancel", &tr("Cancel"));
+    d.add_response("send", &tr("Send"));
     d.set_response_appearance("send", adw::ResponseAppearance::Suggested);
     d.set_default_response(Some("send"));
     d.set_close_response("cancel");
@@ -63,8 +66,8 @@ pub async fn new_pin(parent: &impl IsA<gtk::Widget>, current: Option<&str>) -> O
         e.set_text(&random_pin());
     }
     d.set_extra_child(Some(&e));
-    d.add_response("cancel", "Cancel");
-    d.add_response("save", "Save");
+    d.add_response("cancel", &tr("Cancel"));
+    d.add_response("save", &tr("Save"));
     d.set_response_appearance("save", adw::ResponseAppearance::Suggested);
     d.set_default_response(Some("save"));
     d.set_close_response("cancel");
@@ -98,8 +101,10 @@ pub fn spaced_pin(p: &str) -> String {
 /// A device by its address: ("192.168.1.40:53317", add to favorites).
 pub async fn add_device(parent: &impl IsA<gtk::Widget>) -> Option<(String, bool)> {
     let d = adw::AlertDialog::new(
-        Some("Add Device"),
-        Some("The IP address of the device, as Sharing or LocalSend shows it on that device."),
+        Some(&tr("Add Device")),
+        Some(&tr(
+            "The IP address of the device, as Sharing or LocalSend shows it on that device.",
+        )),
     );
     let list = gtk::ListBox::new();
     list.add_css_class("boxed-list");
@@ -107,19 +112,22 @@ pub async fn add_device(parent: &impl IsA<gtk::Widget>) -> Option<(String, bool)
     let ip = adw::EntryRow::builder().title("IP Address").build();
     ip.set_input_purpose(gtk::InputPurpose::FreeForm);
     ip.add_css_class("mono");
-    let port = adw::EntryRow::builder().title("Port").text("53317").build();
+    let port = adw::EntryRow::builder()
+        .title(tr("Port"))
+        .text("53317")
+        .build();
     port.set_input_purpose(gtk::InputPurpose::Digits);
     port.add_css_class("mono");
     let fav = adw::SwitchRow::builder()
-        .title("Add to Favorites")
+        .title(tr("Add to Favorites"))
         .active(true)
         .build();
     list.append(&ip);
     list.append(&port);
     list.append(&fav);
     d.set_extra_child(Some(&list));
-    d.add_response("cancel", "Cancel");
-    d.add_response("add", "Add");
+    d.add_response("cancel", &tr("Cancel"));
+    d.add_response("add", &tr("Add"));
     d.set_response_appearance("add", adw::ResponseAppearance::Suggested);
     d.set_default_response(Some("add"));
     d.set_close_response("cancel");
@@ -149,7 +157,7 @@ pub async fn add_device(parent: &impl IsA<gtk::Widget>) -> Option<(String, bool)
 
 /// A text or a link to send.
 pub async fn text(parent: &impl IsA<gtk::Widget>) -> Option<String> {
-    let d = adw::AlertDialog::new(Some("Text or Link"), None);
+    let d = adw::AlertDialog::new(Some(&tr("Text or Link")), None);
     let view = gtk::TextView::new();
     view.set_wrap_mode(gtk::WrapMode::WordChar);
     view.set_top_margin(10);
@@ -163,8 +171,8 @@ pub async fn text(parent: &impl IsA<gtk::Widget>) -> Option<String> {
         .min_content_width(360)
         .build();
     d.set_extra_child(Some(&scroll));
-    d.add_response("cancel", "Cancel");
-    d.add_response("add", "Add");
+    d.add_response("cancel", &tr("Cancel"));
+    d.add_response("add", &tr("Add"));
     d.set_response_appearance("add", adw::ResponseAppearance::Suggested);
     d.set_close_response("cancel");
     d.set_response_enabled("add", false);

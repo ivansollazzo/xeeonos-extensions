@@ -4,6 +4,7 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use serde_json::Value;
 use std::path::Path;
+use xshare::i18n::tr;
 use xshare::i18n::{Text, size as size_text};
 
 const STYLE: &str = include_str!("style.css");
@@ -30,15 +31,20 @@ pub fn load_style() {
 
 /// "8.4 MB".
 pub fn size(bytes: u64) -> String {
-    size_text(bytes, &Text::new(""))
+    size_text(bytes, &Text::current())
 }
 
 /// "1 file", "3 files", "3 photos".
-pub fn count(n: usize, one: &str, many: &str) -> String {
+pub fn count(n: usize, what: &str) -> String {
+    let (one, many) = match what {
+        "photo" => (tr("1 photo"), tr("{n} photos")),
+        "folder" => (tr("1 folder"), tr("{n} folders")),
+        _ => (tr("1 file"), tr("{n} files")),
+    };
     if n == 1 {
-        format!("1 {one}")
+        one
     } else {
-        format!("{n} {many}")
+        many.replace("{n}", &n.to_string())
     }
 }
 
@@ -64,9 +70,9 @@ pub fn device_subtitle(d: &Value) -> String {
     match d["deviceModel"].as_str().filter(|m| !m.is_empty()) {
         Some(m) => m.to_string(),
         None => match d["deviceType"].as_str() {
-            Some("mobile") => "Phone".into(),
-            Some("web") => "Browser".into(),
-            _ => "Computer".into(),
+            Some("mobile") => tr("Phone"),
+            Some("web") => tr("Browser"),
+            _ => tr("Computer"),
         },
     }
 }
@@ -201,8 +207,10 @@ pub fn names_summary(names: &[String], count: usize) -> String {
     }
     match count {
         0 | 1 => first,
-        2 => format!("{first} and 1 more"),
-        n => format!("{first} and {} more", n - 1),
+        2 => tr("{first} and 1 more").replace("{first}", &first.to_string()),
+        n => tr("{first} and {n} more")
+            .replace("{first}", &first)
+            .replace("{n}", &(n - 1).to_string()),
     }
 }
 

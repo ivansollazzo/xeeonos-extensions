@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use xshare::i18n::tr;
 
 pub struct Tile {
     pub button: gtk::Button,
@@ -60,14 +61,14 @@ impl Grid {
         flow.set_column_spacing(6);
         let (content, _) = tile_content(
             util::circle_icon("list-add-symbolic", 72, "add"),
-            "Add…",
-            "By IP address",
+            &tr("Add…"),
+            &tr("By IP address"),
         );
         let add = gtk::Button::new();
         add.set_child(Some(&content));
         add.add_css_class("flat");
         add.add_css_class("device-tile");
-        add.set_tooltip_text(Some("Add a device by its address"));
+        add.set_tooltip_text(Some(&tr("Add a device by its address")));
         add.connect_clicked(move |_| on_add());
         flow.append(&add);
         Grid {

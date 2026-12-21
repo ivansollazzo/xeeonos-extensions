@@ -6,6 +6,7 @@ use crate::{service, util};
 use adw::prelude::*;
 use gtk::glib;
 use serde_json::{Value, json};
+use xshare::i18n::tr;
 
 /// A window: on its own (from a notification), or over another one.
 fn new_window(
@@ -51,12 +52,12 @@ fn day_name(time: i64) -> String {
     };
     let day = |d: &glib::DateTime| (d.year(), d.day_of_year());
     if day(&t) == day(&now) {
-        return "Today".into();
+        return tr("Today");
     }
     if let Ok(y) = now.add_days(-1)
         && day(&t) == day(&y)
     {
-        return "Yesterday".into();
+        return tr("Yesterday");
     }
     t.format("%A %-d %B")
         .map(|s| s.to_string())
@@ -88,15 +89,15 @@ fn row(e: &Value, window: &gtk::Window) -> adw::ActionRow {
     };
     let incoming = e["direction"] == "in";
     let what = match (state, incoming) {
-        ("received", _) => format!("Received from {peer}"),
-        ("text", true) => format!("Received from {peer}"),
-        ("refused", true) => format!("Declined · from {peer}"),
-        ("sent", false) => format!("Sent to {peer}"),
-        ("refused", false) => format!("Declined by {peer}"),
-        ("cancelled", _) => format!("Cancelled · {peer}"),
-        ("busy", _) => format!("{peer} was busy"),
-        (_, true) => format!("Failed · from {peer}"),
-        (_, false) => format!("Failed · to {peer}"),
+        ("received", _) => tr("Received from {peer}").replace("{peer}", peer),
+        ("text", true) => tr("Received from {peer}").replace("{peer}", peer),
+        ("refused", true) => tr("Declined · from {peer}").replace("{peer}", peer),
+        ("sent", false) => tr("Sent to {peer}").replace("{peer}", peer),
+        ("refused", false) => tr("Declined by {peer}").replace("{peer}", peer),
+        ("cancelled", _) => tr("Cancelled · {peer}").replace("{peer}", peer),
+        ("busy", _) => tr("{peer} was busy").replace("{peer}", peer),
+        (_, true) => tr("Failed · from {peer}").replace("{peer}", peer),
+        (_, false) => tr("Failed · to {peer}").replace("{peer}", peer),
     };
     let mut subtitle = format!("{what} · {}", clock(e["time"].as_i64().unwrap_or(0)));
     if text.is_none() {
@@ -164,7 +165,7 @@ fn row(e: &Value, window: &gtk::Window) -> adw::ActionRow {
     // Its button: copy a text; show files in their folder.
     if let Some(t) = text {
         let b = gtk::Button::from_icon_name("edit-copy-symbolic");
-        b.set_tooltip_text(Some("Copy"));
+        b.set_tooltip_text(Some(&tr("Copy")));
         b.set_valign(gtk::Align::Center);
         b.add_css_class("flat");
         let (t, w) = (t.to_string(), window.clone());
@@ -175,7 +176,7 @@ fn row(e: &Value, window: &gtk::Window) -> adw::ActionRow {
         r.add_suffix(&b);
     } else if let Some(p) = paths.first().filter(|p| std::path::Path::new(p).exists()) {
         let b = gtk::Button::from_icon_name("folder-open-symbolic");
-        b.set_tooltip_text(Some("Show in Folder"));
+        b.set_tooltip_text(Some(&tr("Show in Folder")));
         b.set_valign(gtk::Align::Center);
         b.add_css_class("flat");
         let (p, w) = (p.clone(), window.clone());
@@ -186,9 +187,9 @@ fn row(e: &Value, window: &gtk::Window) -> adw::ActionRow {
 }
 
 pub fn open(app: &adw::Application, parent: Option<&gtk::Window>) {
-    let window = new_window(app, parent, "History", 600, 640);
+    let window = new_window(app, parent, &tr("History"), 600, 640);
     let header = adw::HeaderBar::new();
-    let clear = gtk::Button::with_label("Clear");
+    let clear = gtk::Button::with_label(&tr("Clear"));
     clear.add_css_class("stop-button");
     clear.add_css_class("flat");
     header.pack_start(&clear);
@@ -205,8 +206,8 @@ pub fn open(app: &adw::Application, parent: Option<&gtk::Window>) {
             if entries.is_empty() {
                 let empty = adw::StatusPage::builder()
                     .icon_name("document-open-recent-symbolic")
-                    .title("No History Yet")
-                    .description("What you send and receive will be listed here.")
+                    .title(tr("No History Yet"))
+                    .description(tr("What you send and receive will be listed here."))
                     .build();
                 view.set_content(Some(&empty));
                 return;
@@ -240,11 +241,13 @@ pub fn open(app: &adw::Application, parent: Option<&gtk::Window>) {
             let window = window.clone();
             glib::spawn_future_local(async move {
                 let d = adw::AlertDialog::new(
-                    Some("Clear the History?"),
-                    Some("The files stay where they are; only this list is cleared."),
+                    Some(&tr("Clear the History?")),
+                    Some(&tr(
+                        "The files stay where they are; only this list is cleared.",
+                    )),
                 );
-                d.add_response("cancel", "Cancel");
-                d.add_response("clear", "Clear");
+                d.add_response("cancel", &tr("Cancel"));
+                d.add_response("clear", &tr("Clear"));
                 d.set_response_appearance("clear", adw::ResponseAppearance::Destructive);
                 d.set_close_response("cancel");
                 if d.choose_future(Some(&window)).await == "clear"
@@ -259,9 +262,9 @@ pub fn open(app: &adw::Application, parent: Option<&gtk::Window>) {
 
 /// One text or link received: the whole text, Copy, Open in Browser.
 pub fn open_text(app: &adw::Application, id: u64) {
-    let window = new_window(app, None, "Text", 520, 420);
+    let window = new_window(app, None, &tr("Text"), 520, 420);
     let header = adw::HeaderBar::new();
-    let title = adw::WindowTitle::new("Text", "");
+    let title = adw::WindowTitle::new(&tr("Text"), "");
     header.set_title_widget(Some(&title));
     let view = adw::ToolbarView::new();
     view.add_top_bar(&header);
@@ -285,9 +288,9 @@ pub fn open_text(app: &adw::Application, id: u64) {
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     buttons.set_halign(gtk::Align::Center);
     buttons.set_homogeneous(true);
-    let copy = gtk::Button::with_label("Copy");
+    let copy = gtk::Button::with_label(&tr("Copy"));
     copy.add_css_class("pill");
-    let open = gtk::Button::with_label("Open in Browser");
+    let open = gtk::Button::with_label(&tr("Open in Browser"));
     open.add_css_class("pill");
     open.add_css_class("suggested-action");
     buttons.append(&copy);
@@ -313,15 +316,15 @@ pub fn open_text(app: &adw::Application, id: u64) {
         let Some(e) = entry else {
             text_view
                 .buffer()
-                .set_text("This text is no longer in the history.");
+                .set_text(&tr("This text is no longer in the history."));
             copy.set_sensitive(false);
             open.set_visible(false);
             return;
         };
         let text = e["text"].as_str().unwrap_or("").to_string();
         let link = util::looks_like_link(&text);
-        title.set_title(if link { "Link" } else { "Text" });
-        title.set_subtitle(&format!("From {}", e["peer"].as_str().unwrap_or("?")));
+        title.set_title(&tr(if link { "Link" } else { "Text" }));
+        title.set_subtitle(&tr("From {peer}").replace("{peer}", e["peer"].as_str().unwrap_or("?")));
         text_view.buffer().set_text(&text);
         open.set_visible(link);
         if !link {
@@ -331,7 +334,7 @@ pub fn open_text(app: &adw::Application, id: u64) {
             let (w, text) = (w.clone(), text.clone());
             copy.connect_clicked(move |b| {
                 w.clipboard().set_text(&text);
-                b.set_label("Copied");
+                b.set_label(&tr("Copied"));
             });
         }
         let t = text.trim().to_string();
