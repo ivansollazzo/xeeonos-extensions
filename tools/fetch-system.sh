@@ -17,7 +17,7 @@ if [[ ${1:-} == --boot ]]; then
 fi
 version=${1:?usage: fetch-system.sh [--boot] <version> <output dir>}
 out=${2:?output dir missing}
-repo=${XEEONOS_REPOSITORY:-ivansollazzo/xeeonos}
+repo=${XEEONOS_REPOSITORY:-xeeonos/core}
 mkdir -p "$out"
 
 token=$(curl -sSf "https://ghcr.io/token?scope=repository:$repo:pull" | jq -r .token)

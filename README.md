@@ -1,6 +1,6 @@
 # XeeonOS extensions
 
-The optional system extensions of [XeeonOS](https://github.com/ivansollazzo/xeeonos):
+The optional system extensions of [XeeonOS](https://github.com/xeeonos/core):
 `systemd-sysext` images (`.xext`) that lay extra software over the sealed
 `/usr`, turned on with `sudo xctl extensions enable <name>`. The extensions included
 in the system image (flatpak, printing) live in the main repository.
@@ -64,9 +64,9 @@ it is made from that version's own package list and Arch snapshot.
    with KVM (`boot-check.sh`: xctl downloads it from a signed source and
    turns it on, then after a restart its own `test` runs).
 3. Each one is **published** by its own job as soon as it is green, as
-   `ghcr.io/ivansollazzo/xeeonos-extensions:<version>.<name>`, then the list
+   `ghcr.io/xeeonos/extensions:<version>.<name>`, then the list
    of all the ones published for that version, signed with the XeeonOS
-   update key, goes to `ghcr.io/ivansollazzo/xeeonos-extensions:<version>`:
+   update key, goes to `ghcr.io/xeeonos/extensions:<version>`:
    that is what `xctl` reads (the workflow **Indice estensioni** makes it
    again by hand). An extension that fails is simply not available for that
    version yet; "Re-run failed jobs" builds only that one again. At an
@@ -75,7 +75,7 @@ it is made from that version's own package list and Arch snapshot.
 
    For a stable release the XeeonOS repository already builds, tries and
    publishes every extension with the system (if it may write to the
-   package `xeeonos-extensions`); here only the missing ones are built.
+   package `extensions`); here only the missing ones are built.
 
 Changes to this repository go through pull requests, as usual: their CI
 builds and tries the extensions they change (all of them when `tools/` or the
@@ -121,7 +121,7 @@ tools/fetch-system.sh --boot <version> sys/      # + the system images
   signal of a new build).
 - A ruleset on `testing`, `stable` requiring the check
   "Build and check the extensions".
-- The package `xeeonos-extensions` on ghcr.io public, after the first
+- The package `extensions` on ghcr.io public, after the first
   publication (xctl downloads without logging in).
 
 Branches = channels, as in the main repository: `testing` (the default

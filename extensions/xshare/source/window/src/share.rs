@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
+use xshare::i18n::tr;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
@@ -42,15 +43,15 @@ fn is_image(p: &std::path::Path) -> bool {
 fn summary(what: &What) -> (String, String, String) {
     match what {
         What::Nothing => (
-            "Share".into(),
-            "Nothing chosen yet".into(),
-            "Add files, a folder or a text with +, or drag them here".into(),
+            tr("Share"),
+            tr("Nothing chosen yet"),
+            tr("Add files, a folder or a text with +, or drag them here"),
         ),
         What::Text(t) => {
             let link = util::looks_like_link(t);
-            let kind = if link { "Link" } else { "Text" };
+            let kind = if link { &tr("Link") } else { &tr("Text") };
             let shown: String = t.trim().chars().take(120).collect();
-            ("Share".into(), kind.into(), shown)
+            (tr("Share"), kind.into(), shown)
         }
         What::Files(paths) => {
             let mut size = 0u64;
@@ -65,16 +66,16 @@ fn summary(what: &What) -> (String, String, String) {
             }
             let files = paths.len() - folders;
             let kind = if folders == 0 && paths.iter().all(|p| is_image(p)) {
-                util::count(files, "photo", "photos")
+                util::count(files, "photo")
             } else if folders == 0 {
-                util::count(files, "file", "files")
+                util::count(files, "file")
             } else if files == 0 {
-                util::count(folders, "folder", "folders")
+                util::count(folders, "folder")
             } else {
                 format!(
                     "{} · {}",
-                    util::count(files, "file", "files"),
-                    util::count(folders, "folder", "folders")
+                    util::count(files, "file"),
+                    util::count(folders, "folder")
                 )
             };
             let names: Vec<String> = paths
@@ -90,7 +91,7 @@ fn summary(what: &What) -> (String, String, String) {
                 joined = util::names_summary(&names, names.len());
             }
             (
-                "Share".into(),
+                tr("Share"),
                 format!("{kind} · {}", util::size(size)),
                 joined,
             )
@@ -125,7 +126,7 @@ impl Ui {
             What::Nothing => {
                 let b = util::circle_icon("xshare-share-symbolic", 64, "device");
                 self.thumbs.append(&b);
-                self.name.set_text("Nothing chosen yet");
+                self.name.set_text(&tr("Nothing chosen yet"));
                 self.hint.set_text(&detail);
                 self.hint.remove_css_class("mono");
             }
@@ -152,7 +153,7 @@ impl Ui {
                     self.thumbs.append(&util::thumbnail(p, 64));
                 }
                 self.name.set_text(&detail);
-                self.hint.set_text("Drag more files here to add them");
+                self.hint.set_text(&tr("Drag more files here to add them"));
                 self.hint.remove_css_class("mono");
             }
         }
@@ -195,28 +196,28 @@ pub fn open(app: &adw::Application, paths: Vec<String>) {
         .application(app)
         .default_width(620)
         .default_height(640)
-        .title("Share")
+        .title(tr("Share"))
         .build();
-    let title = adw::WindowTitle::new("Share", "");
+    let title = adw::WindowTitle::new(&tr("Share"), "");
     let header = adw::HeaderBar::new();
     header.set_title_widget(Some(&title));
 
     let menu = gio::Menu::new();
-    menu.append(Some("Preferences"), Some("win.preferences"));
-    menu.append(Some("History"), Some("win.history"));
-    menu.append(Some("About Sharing"), Some("win.about"));
+    menu.append(Some(&tr("Preferences")), Some("win.preferences"));
+    menu.append(Some(&tr("History")), Some("win.history"));
+    menu.append(Some(&tr("About Sharing")), Some("win.about"));
     let menu_button = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
         .menu_model(&menu)
-        .tooltip_text("Main Menu")
+        .tooltip_text(tr("Main Menu"))
         .build();
     header.pack_start(&menu_button);
     let history_button = gtk::Button::from_icon_name("document-open-recent-symbolic");
-    history_button.set_tooltip_text(Some("History"));
+    history_button.set_tooltip_text(Some(&tr("History")));
     history_button.set_action_name(Some("win.history"));
     header.pack_start(&history_button);
     let link_button = gtk::Button::from_icon_name("xshare-qr-symbolic");
-    link_button.set_tooltip_text(Some("Share via Link"));
+    link_button.set_tooltip_text(Some(&tr("Share via Link")));
     link_button.set_action_name(Some("win.link"));
     header.pack_end(&link_button);
 
@@ -242,18 +243,18 @@ pub fn open(app: &adw::Application, paths: Vec<String>) {
     card.append(&labels);
     let add_menu = gio::Menu::new();
     let files_section = gio::Menu::new();
-    files_section.append(Some("Add Files…"), Some("win.add-files"));
-    files_section.append(Some("Add Folder…"), Some("win.add-folder"));
+    files_section.append(Some(&tr("Add Files…")), Some("win.add-files"));
+    files_section.append(Some(&tr("Add Folder…")), Some("win.add-folder"));
     add_menu.append_section(None, &files_section);
     let text_section = gio::Menu::new();
-    text_section.append(Some("Text or Link…"), Some("win.add-text"));
-    text_section.append(Some("Paste from Clipboard"), Some("win.paste"));
+    text_section.append(Some(&tr("Text or Link…")), Some("win.add-text"));
+    text_section.append(Some(&tr("Paste from Clipboard")), Some("win.paste"));
     add_menu.append_section(None, &text_section);
     let add_button = gtk::MenuButton::builder()
         .icon_name("list-add-symbolic")
         .menu_model(&add_menu)
         .valign(gtk::Align::Center)
-        .tooltip_text("Add")
+        .tooltip_text(tr("Add"))
         .build();
     card.append(&add_button);
 
@@ -261,7 +262,7 @@ pub fn open(app: &adw::Application, paths: Vec<String>) {
     let heading = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     heading.set_margin_top(18);
     heading.set_margin_bottom(6);
-    let hl = gtk::Label::new(Some("Nearby Devices"));
+    let hl = gtk::Label::new(Some(&tr("Nearby Devices")));
     hl.add_css_class("heading");
     heading.append(&hl);
     let spinner = gtk::Spinner::new();
@@ -290,9 +291,9 @@ pub fn open(app: &adw::Application, paths: Vec<String>) {
     info.add_css_class("dim-label");
     info.set_valign(gtk::Align::Start);
     footer.append(&info);
-    let fl = gtk::Label::new(Some(
+    let fl = gtk::Label::new(Some(&tr(
         "Don't see a device? It must be on the same network. Phones and other systems need LocalSend open.",
-    ));
+    )));
     fl.add_css_class("dim-label");
     fl.add_css_class("caption");
     fl.set_wrap(true);
@@ -372,7 +373,7 @@ pub fn open(app: &adw::Application, paths: Vec<String>) {
                     ui.grid.update(&list);
                 }
                 Err(e) => {
-                    ui.toast(&format!("Sharing is not running: {e}"));
+                    ui.toast(&tr("Sharing is not running: {e}").replace("{e}", &e.to_string()));
                     glib::timeout_future(Duration::from_secs(5)).await;
                 }
             }
@@ -395,7 +396,7 @@ fn actions(app: &adw::Application, ui: &Rc<Ui>) {
             "add-files",
             Box::new(move || {
                 let ui = ui.clone();
-                let d = gtk::FileDialog::builder().title("Add Files").build();
+                let d = gtk::FileDialog::builder().title(tr("Add Files")).build();
                 let w = ui.window.clone();
                 d.open_multiple(Some(&w), gio::Cancellable::NONE, move |r| {
                     if let Ok(list) = r {
@@ -416,7 +417,7 @@ fn actions(app: &adw::Application, ui: &Rc<Ui>) {
             "add-folder",
             Box::new(move || {
                 let ui = ui.clone();
-                let d = gtk::FileDialog::builder().title("Add Folder").build();
+                let d = gtk::FileDialog::builder().title(tr("Add Folder")).build();
                 let w = ui.window.clone();
                 d.select_folder(Some(&w), gio::Cancellable::NONE, move |r| {
                     if let Ok(f) = r
@@ -460,7 +461,7 @@ fn actions(app: &adw::Application, ui: &Rc<Ui>) {
                     }
                     match clip.read_text_future().await {
                         Ok(Some(t)) if !t.is_empty() => ui.set_text(t.to_string()),
-                        _ => ui.toast("Nothing to paste"),
+                        _ => ui.toast(&tr("Nothing to paste")),
                     }
                 });
             }),
@@ -501,12 +502,12 @@ fn actions(app: &adw::Application, ui: &Rc<Ui>) {
             "about",
             Box::new(move || {
                 let about = adw::AboutDialog::builder()
-                    .application_name("Sharing")
+                    .application_name(tr("Sharing"))
                     .application_icon(crate::APP_ID)
                     .developer_name("XeeonOS")
                     .version(env!("CARGO_PKG_VERSION"))
-                    .comments("Send files, folders and links to the devices nearby. Compatible with LocalSend.")
-                    .website("https://github.com/ivansollazzo/xeeonos-extensions")
+                    .comments(tr("Send files, folders and links to the devices nearby. Compatible with LocalSend."))
+                    .website("https://github.com/xeeonos/extensions")
                     .license_type(gtk::License::Gpl30)
                     .build();
                 about.present(Some(&ui.window));
@@ -534,7 +535,7 @@ async fn send(ui: Rc<Ui>, device: Value, pin: Option<String>) {
     let mut files = Vec::new();
     match &what {
         What::Nothing => {
-            ui.toast("Add something to share first");
+            ui.toast(&tr("Add something to share first"));
             return;
         }
         What::Text(t) => msg["text"] = json!(t),
@@ -542,7 +543,7 @@ async fn send(ui: Rc<Ui>, device: Value, pin: Option<String>) {
             let mut list = Vec::new();
             for p in paths {
                 if let Err(e) = xshare::client::collect(p, "", &mut list) {
-                    util::error(&ui.window, "Cannot Send", &e);
+                    util::error(&ui.window, &tr("Cannot Send"), &e);
                     return;
                 }
             }
@@ -557,13 +558,13 @@ async fn send(ui: Rc<Ui>, device: Value, pin: Option<String>) {
         }
     }
     *ui.busy.borrow_mut() = true;
-    ui.grid.set_busy(&device, Some("Waiting…"));
+    ui.grid.set_busy(&device, Some(&tr("Waiting…")));
     let (conn, rx) = match service::stream(msg, files) {
         Ok(x) => x,
         Err(e) => {
             *ui.busy.borrow_mut() = false;
             ui.grid.set_busy(&device, None);
-            util::error(&ui.window, "Sharing Is Not Running", &e);
+            util::error(&ui.window, &tr("Sharing Is Not Running"), &e);
             return;
         }
     };
@@ -602,19 +603,22 @@ async fn send(ui: Rc<Ui>, device: Value, pin: Option<String>) {
         "pin" => {
             let wrong = pin.is_some();
             if wrong {
-                ui.toast("That PIN is not right");
+                ui.toast(&tr("That PIN is not right"));
             }
             if let Some(p) = dialogs::ask_pin(&ui.window, &alias, util::device_icon(&device)).await
             {
                 Box::pin(send(ui.clone(), device, Some(p))).await;
             }
         }
-        "refused" => ui.toast(&format!("{alias} declined")),
-        "busy" => ui.toast(&format!("{alias} is busy receiving, try again in a moment")),
+        "refused" => ui.toast(&tr("{alias} declined").replace("{alias}", &alias.to_string())),
+        "busy" => ui.toast(
+            &tr("{alias} is busy receiving, try again in a moment")
+                .replace("{alias}", &alias.to_string()),
+        ),
         _ => util::error(
             &ui.window,
-            &format!("Cannot Send to {alias}"),
-            m["error"].as_str().unwrap_or("Something went wrong."),
+            &tr("Cannot Send to {alias}").replace("{alias}", &alias.to_string()),
+            m["error"].as_str().unwrap_or(&tr("Something went wrong.")),
         ),
     }
 }
@@ -631,15 +635,17 @@ async fn add_device(ui: Rc<Ui>) {
     match service::call(json!({"op": op, "value": address})).await {
         Ok(v) => {
             ui.grid.update(&[v["device"].clone()]);
-            ui.toast(&format!(
-                "{} added",
-                v["device"]["alias"].as_str().unwrap_or("Device")
+            ui.toast(&tr("{name} added").replace(
+                "{name}",
+                v["device"]["alias"].as_str().unwrap_or(&tr("Device")),
             ));
         }
         Err(e) => util::error(
             &ui.window,
-            "Cannot Add the Device",
-            &format!("No Sharing or LocalSend device answers at {address} ({e})."),
+            &tr("Cannot Add the Device"),
+            &tr("No Sharing or LocalSend device answers at {address} ({e}).")
+                .replace("{address}", &address.to_string())
+                .replace("{e}", &e.to_string()),
         ),
     }
 }

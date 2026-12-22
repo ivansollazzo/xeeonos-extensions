@@ -543,7 +543,7 @@ fn notify(n: &Notifier, msg: &Value, base: &Path) {
                 msg,
             )
         }
-        "cancelled" => n.show(key, &t.cancelled(), peer, &[], None, false, msg),
+        "cancelled" => n.show(key, t.cancelled(), peer, &[], None, false, msg),
         _ => {}
     }
 }
