@@ -1,0 +1,66 @@
+From e67446874d7b06935afe4ac931204740263d8846 Mon Sep 17 00:00:00 2001
+From: XeeonOS <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 20:29:23 +0000
+Subject: [PATCH] Input: synaptics-rmi4 - retry an SMBus read the pad did not
+ answer
+
+The interrupt status read also acknowledges the pad's attention: when one
+read gets no answer (-ENXIO), the pad sends no further Host Notify and
+stays silent until psmouse is loaded again (seen on a ThinkPad T495:
+"Failed to read irqs, code=-6"). Try it again up to 3 times.
+---
+ drivers/input/rmi4/rmi_smbus.c | 31 +++++++++++++++++++++++++++++--
+ 1 file changed, 29 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/input/rmi4/rmi_smbus.c b/drivers/input/rmi4/rmi_smbus.c
+index 108db05..21910e3 100644
+--- a/drivers/input/rmi4/rmi_smbus.c
++++ b/drivers/input/rmi4/rmi_smbus.c
+@@ -188,8 +188,8 @@ static int smb_block_read(struct rmi_transport_dev *xport,
+ 	return retval;
+ }
+ 
+-static int rmi_smb_read_block(struct rmi_transport_dev *xport, u16 rmiaddr,
+-			      void *databuff, size_t len)
++static int __rmi_smb_read_block(struct rmi_transport_dev *xport, u16 rmiaddr,
++				void *databuff, size_t len)
+ {
+ 	struct rmi_smb_xport *rmi_smb =
+ 		container_of(xport, struct rmi_smb_xport, xport);
+@@ -227,6 +227,33 @@ exit:
+ 	return retval;
+ }
+ 
++/*
++ * A pad waking from doze can leave one SMBus transaction unanswered
++ * (-ENXIO from the host controller).  The interrupt status read is also
++ * what acknowledges the pad's attention: when it is lost, the pad sends
++ * no further Host Notify and stays silent until it is set up again.  Try
++ * such a read again a few times before giving up.
++ */
++#define RMI_SMB_READ_RETRIES	3
++
++static int rmi_smb_read_block(struct rmi_transport_dev *xport, u16 rmiaddr,
++			      void *databuff, size_t len)
++{
++	int retval;
++	int i;
++
++	for (i = 0; ; i++) {
++		retval = __rmi_smb_read_block(xport, rmiaddr, databuff, len);
++		if (retval != -ENXIO || i == RMI_SMB_READ_RETRIES)
++			break;
++		usleep_range(2000, 3000);
++	}
++	if (i && retval == 0)
++		dev_info_ratelimited(xport->dev, "read at %#06x answered after %d retries\n",
++			rmiaddr, i);
++	return retval;
++}
++
+ static void rmi_smb_clear_state(struct rmi_smb_xport *rmi_smb)
+ {
+ 	/* the mapping table has been flushed, discard the current one */
+-- 
+2.43.0
+

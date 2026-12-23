@@ -33,6 +33,12 @@ TM3471-0xx"; System Settings finds it by itself.
   firmware 3972349 as the T14 Gen 1 AMD `LEN2064`) goes in the SMBus list
   and in the list of pads that get the doze interval Lenovo's Windows driver
   programs. Without it the pad dozes as soon as a finger lifts.
+- `1002`: an SMBus read the pad does not answer (`-ENXIO`, "no response")
+  is tried again up to 3 times, a few milliseconds apart. The interrupt
+  status read is also what acknowledges the pad: when it was lost, the pad
+  went silent for good (`rmi4_physical rmi4-00: Failed to read irqs,
+  code=-6` in `journalctl -k`) until psmouse was loaded again. A read that
+  needed a retry is logged ("answered after N retries").
 
 `cat /sys/bus/serio/devices/serio1/firmware_id` shows a laptop's ID.
 
