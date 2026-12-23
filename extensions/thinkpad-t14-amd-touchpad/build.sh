@@ -40,6 +40,12 @@ sed -n 's/^PATCH\[[0-9]*\]="\(.*\)"$/\1/p' "$src/dkms.conf" | while read -r p; d
     echo "patch $p"
     patch -d "$src" -p1 --quiet < "$src/patches/$p"
 done
+# Then XeeonOS's own patches, kept next to this script (patches/NNNN-*.patch,
+# in name order): fixes for pads the project does not cover yet.
+for p in "$(dirname "$0")"/patches/*.patch; do
+    echo "patch $(basename "$p")"
+    patch -d "$src" -p1 --quiet --no-backup-if-mismatch < "$p"
+done
 make -C "/usr/lib/modules/$kver/build" M="$src" modules -j"$(nproc)" >/dev/null
 
 updates=/usr/lib/modules/$kver/updates
