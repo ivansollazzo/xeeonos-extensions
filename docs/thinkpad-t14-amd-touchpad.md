@@ -1,4 +1,4 @@
-# Touchpad of the ThinkPad T14/P14s AMD and E495
+# Touchpad of the ThinkPad T14/P14s AMD, E495 and T495
 
 Optional system extension `thinkpad-t14-amd-touchpad` (see
 [extensions.md](extensions.md)). It packages
@@ -7,7 +7,8 @@ Optional system extension `thinkpad-t14-amd-touchpad` (see
 Synaptics touchpad over PS/2 (80 Hz, two-finger gestures at about 40 Hz);
 with three patched kernel modules (`i2c-piix4`, `rmi_smbus`, `psmouse`) it
 runs over RMI4/SMBus (every 15 ms, gestures intact, TrackPoint still
-working). Tested by the project on the T14 Gen 2a AMD, T14 Gen 1 AMD and E495.
+working). Tested by the project on the T14 Gen 2a AMD, T14 Gen 1 AMD and E495;
+XeeonOS adds the T495 (below).
 
 ```
 sudo xctl extensions enable thinkpad-t14-amd-touchpad
@@ -18,12 +19,22 @@ grep Phys /proc/bus/input/devices      # the Synaptics device on an "rmi4-" path
 
 The extension also sets `options psmouse synaptics_intertouch=1`
 (`/usr/lib/modprobe.d`): without it `psmouse` keeps the pad on PS/2 when its
-ID is not in the kernel's SMBus list (seen on a T14 Gen 1 AMD, `LEN2062`: the
-patched modules were loaded, the pad stayed on PS/2 until psmouse was loaded
-again with the option).
+ID is not in the kernel's SMBus list (the patched modules were loaded, the
+pad stayed on PS/2 until psmouse was loaded again with the option).
 
 The pad's name changes from "SynPS/2 Synaptics TouchPad" to "Synaptics
 TM3471-0xx"; System Settings finds it by itself.
+
+## XeeonOS's own patches
+
+`extensions/thinkpad-t14-amd-touchpad/patches/`, applied after the project's:
+
+- `1001`: the ThinkPad T495 (`LEN2062`, same Synaptics TM3471-020 pad and
+  firmware 3972349 as the T14 Gen 1 AMD `LEN2064`) goes in the SMBus list
+  and in the list of pads that get the doze interval Lenovo's Windows driver
+  programs. Without it the pad dozes as soon as a finger lifts.
+
+`cat /sys/bus/serio/devices/serio1/firmware_id` shows a laptop's ID.
 
 ## How it is built
 
