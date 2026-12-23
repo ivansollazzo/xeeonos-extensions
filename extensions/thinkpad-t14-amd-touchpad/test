@@ -16,5 +16,5 @@ test -e /run/xeeonos/extensions-early
 echo "extensions laid over /usr by the initrd"
 grep -q O /sys/module/psmouse/taint
 echo "psmouse: patched module loaded"
-grep -q O /sys/module/i2c_piix4/taint
-echo "i2c_piix4: patched module loaded"
+# i2c_piix4 is not loaded here: QEMU's q35 machine has an Intel SMBus
+# controller (i2c_i801), no AMD one. Its path under updates/ is checked above.

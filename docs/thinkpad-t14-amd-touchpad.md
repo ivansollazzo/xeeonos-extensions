@@ -65,6 +65,7 @@ To go back: `sudo xctl extensions remove thinkpad-t14-amd-touchpad` and restart.
 `extensions/thinkpad-t14-amd-touchpad/test`: in a virtual machine (no
 ThinkPad) with the extension on, the extensions were laid over `/usr` by the
 initrd and the `psmouse` that udev loads for QEMU's PS/2 mouse is the
-patched one from the start (as is `i2c_piix4`).
+patched one from the start (`i2c_piix4` is not loaded there: QEMU has no
+AMD SMBus controller; the test checks it is the one under `updates/`).
 Whether the touchpad moves to SMBus can only be seen on the laptop; the test
 checks that `psmouse` gets `synaptics_intertouch=1`.
