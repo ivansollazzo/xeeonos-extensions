@@ -32,7 +32,10 @@ Instead of DKMS (which compiles on the computer, impossible with a sealed
 version, from the project's tag with its checksum, applying its patches in
 the order of its `dkms.conf` (`extensions/thinkpad-t14-amd-touchpad/build.sh`).
 They go to `/usr/lib/modules/<kernel>/updates`, which the kernel prefers to
-the stock modules. A new kernel in XeeonOS means a new build: if the patches
+the stock modules, with the module index made again for them. XeeonOS lays
+its extensions over `/usr` in the initrd, before udev loads any driver
+(xeeonos/core#131), so the patched modules are the first and only ones
+loaded: nothing is swapped at boot. A new kernel in XeeonOS means a new build: if the patches
 stop applying, CI fails instead of shipping the stock modules silently.
 
 The modules are not signed. The Arch kernel loads them anyway (it marks
@@ -42,8 +45,9 @@ To go back: `sudo xctl extensions remove thinkpad-t14-amd-touchpad` and restart.
 
 ## Tests
 
-`tools/ci/thinkpad-t14-amd-touchpad.sh`: in a virtual machine (no ThinkPad)
-the extension is turned on, the patched `psmouse` replaces the stock one
-(loaded for QEMU's PS/2 mouse) and knows the T14 Gen 2 AMD (`LEN2073`).
+`extensions/thinkpad-t14-amd-touchpad/test`: in a virtual machine (no
+ThinkPad) with the extension on, the extensions were laid over `/usr` by the
+initrd and the `psmouse` that udev loads for QEMU's PS/2 mouse is the
+patched one from the start (as is `i2c_piix4`).
 Whether the touchpad moves to SMBus can only be seen on the laptop; the test
 checks that `psmouse` gets `synaptics_intertouch=1`.
