@@ -168,9 +168,6 @@ msgstr ""
 msgid "Port"
 msgstr "Port"
 
-msgid "Add to Favorites"
-msgstr "Zu den Favoriten hinzufügen"
-
 msgid "Add"
 msgstr "Hinzufügen"
 
@@ -316,24 +313,6 @@ msgstr "Wer dir etwas sendet, muss sie eingeben"
 msgid "Change"
 msgstr "Ändern"
 
-msgid "Favorites"
-msgstr "Favoriten"
-
-msgid "Save Right Away from Favorites"
-msgstr "Von Favoriten sofort speichern"
-
-msgid "No question and no PIN for these devices"
-msgstr "Keine Frage und keine PIN für diese Geräte"
-
-msgid "No favorites yet"
-msgstr "Noch keine Favoriten"
-
-msgid ""
-"Accept a request with “Add to favorites”, or add a device by its address"
-msgstr ""
-"Nimm eine Anfrage mit „Zu den Favoriten hinzufügen“ an oder füge ein Gerät "
-"über seine Adresse hinzu"
-
 msgid "{address}, added by hand"
 msgstr "{address}, von Hand hinzugefügt"
 
@@ -363,9 +342,6 @@ msgstr "Möchte herunterladen, was du über Link teilst · {size}"
 
 msgid "Wants to send you {files} · {size}"
 msgstr "Möchte dir {files} senden · {size}"
-
-msgid "Add to favorites (next time, save right away)"
-msgstr "Zu den Favoriten hinzufügen (nächstes Mal sofort speichern)"
 
 msgid "Share"
 msgstr "Teilen"
@@ -502,3 +478,42 @@ msgstr "{first} und 1 weitere"
 
 msgid "{first} and {n} more"
 msgstr "{first} und {n} weitere"
+
+msgid "Trust This Device"
+msgstr "Diesem Gerät vertrauen"
+
+msgid "What it sends is saved right away"
+msgstr "Was es sendet, wird sofort gespeichert"
+
+msgid "Add a Trusted Device"
+msgstr "Vertrauenswürdiges Gerät hinzufügen"
+
+msgid "What a trusted device sends is saved right away, without a question. Trust only your own devices."
+msgstr "Was ein vertrauenswürdiges Gerät sendet, wird ohne Nachfrage sofort gespeichert. Vertraue nur deinen eigenen Geräten."
+
+msgid "Looking for devices nearby…"
+msgstr "Geräte in der Nähe werden gesucht…"
+
+msgid "Looking for more…"
+msgstr "Weitere werden gesucht…"
+
+msgid "By IP Address…"
+msgstr "Über IP-Adresse…"
+
+msgid "Already trusted"
+msgstr "Bereits vertrauenswürdig"
+
+msgid "Trusted Devices"
+msgstr "Vertrauenswürdige Geräte"
+
+msgid "What they send is saved right away in the folder above, without a question or PIN."
+msgstr "Was sie senden, wird sofort im Ordner oben gespeichert, ohne Nachfrage und ohne PIN."
+
+msgid "No trusted devices yet"
+msgstr "Noch keine vertrauenswürdigen Geräte"
+
+msgid "Add one with +, or accept a request with “Trust this device”"
+msgstr "Füge eines mit + hinzu oder nimm eine Anfrage mit „Diesem Gerät vertrauen“ an"
+
+msgid "Trust this device (next time, save right away)"
+msgstr "Diesem Gerät vertrauen (beim nächsten Mal sofort speichern)"

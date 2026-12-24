@@ -168,9 +168,6 @@ msgstr ""
 msgid "Port"
 msgstr "Porta"
 
-msgid "Add to Favorites"
-msgstr "Aggiungi ai preferiti"
-
 msgid "Add"
 msgstr "Aggiungi"
 
@@ -316,24 +313,6 @@ msgstr "Chi ti invia qualcosa deve inserirlo"
 msgid "Change"
 msgstr "Cambia"
 
-msgid "Favorites"
-msgstr "Preferiti"
-
-msgid "Save Right Away from Favorites"
-msgstr "Salva subito dai preferiti"
-
-msgid "No question and no PIN for these devices"
-msgstr "Nessuna domanda e nessun PIN per questi dispositivi"
-
-msgid "No favorites yet"
-msgstr "Ancora nessun preferito"
-
-msgid ""
-"Accept a request with “Add to favorites”, or add a device by its address"
-msgstr ""
-"Accetta una richiesta con “Aggiungi ai preferiti”, o aggiungi un dispositivo"
-" con il suo indirizzo"
-
 msgid "{address}, added by hand"
 msgstr "{address}, aggiunto a mano"
 
@@ -363,9 +342,6 @@ msgstr "Vuole scaricare ciò che condividi tramite link · {size}"
 
 msgid "Wants to send you {files} · {size}"
 msgstr "Vuole inviarti {files} · {size}"
-
-msgid "Add to favorites (next time, save right away)"
-msgstr "Aggiungi ai preferiti (la prossima volta salva subito)"
 
 msgid "Share"
 msgstr "Condividi"
@@ -501,3 +477,42 @@ msgstr "{first} e 1 altro"
 
 msgid "{first} and {n} more"
 msgstr "{first} e altri {n}"
+
+msgid "Trust This Device"
+msgstr "Aggiungi ai dispositivi fidati"
+
+msgid "What it sends is saved right away"
+msgstr "Ciò che invia viene salvato subito"
+
+msgid "Add a Trusted Device"
+msgstr "Aggiungi un dispositivo fidato"
+
+msgid "What a trusted device sends is saved right away, without a question. Trust only your own devices."
+msgstr "Ciò che invia un dispositivo fidato viene salvato subito, senza chiedere. Aggiungi solo i tuoi dispositivi."
+
+msgid "Looking for devices nearby…"
+msgstr "Ricerca dei dispositivi vicini…"
+
+msgid "Looking for more…"
+msgstr "Ricerca di altri dispositivi…"
+
+msgid "By IP Address…"
+msgstr "Per indirizzo IP…"
+
+msgid "Already trusted"
+msgstr "Già fidato"
+
+msgid "Trusted Devices"
+msgstr "Dispositivi fidati"
+
+msgid "What they send is saved right away in the folder above, without a question or PIN."
+msgstr "Ciò che inviano viene salvato subito nella cartella qui sopra, senza domande né PIN."
+
+msgid "No trusted devices yet"
+msgstr "Ancora nessun dispositivo fidato"
+
+msgid "Add one with +, or accept a request with “Trust this device”"
+msgstr "Aggiungine uno con +, o accetta una richiesta con “Aggiungi ai dispositivi fidati”"
+
+msgid "Trust this device (next time, save right away)"
+msgstr "Aggiungi ai dispositivi fidati (la prossima volta salva subito)"

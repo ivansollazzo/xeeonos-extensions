@@ -4,7 +4,7 @@
 //! home: the agent of the user (xshare-agent@<uid>.service) opens them and
 //! passes the descriptors.
 
-use crate::config::{self, Config, Favorite, Visibility};
+use crate::config::{self, Config, Trusted, Visibility};
 use crate::history::{Entry, History};
 use crate::i18n::Text;
 use crate::ipc::{self, Conn, Listener};
@@ -59,8 +59,8 @@ struct Ask {
     files: Vec<(String, u64)>,
     download: bool,
     answer: Mutex<Option<bool>>,
-    /// Accepted with "add to favorites".
-    favorite: AtomicBool,
+    /// Accepted with "trust this device".
+    trust: AtomicBool,
     cond: Condvar,
 }
 
@@ -410,15 +410,11 @@ impl Daemon {
         self.scanning_until
             .store(start + wait.as_secs() + 30, Ordering::SeqCst);
         self.announce();
-        // Favorites added by their address, and (if asked) every address of
+        // Trusted devices added by their address, and (if asked) every address of
         // the networks of this computer, side by side with the multicast.
         let (addresses, subnet, port) = {
             let c = self.config.lock().unwrap();
-            let list: Vec<String> = c
-                .favorites
-                .iter()
-                .filter_map(|f| f.address.clone())
-                .collect();
+            let list: Vec<String> = c.trusted.iter().filter_map(|f| f.address.clone()).collect();
             (list, c.scan_subnet, c.port)
         };
         let mut targets: Vec<(IpAddr, u16)> = addresses
@@ -561,14 +557,14 @@ impl Daemon {
 
     /// An answer to a question: from the notification or the command line.
     /// Only the user who was asked (or root) answers it.
-    fn respond(&self, uid: u32, ask: Option<u64>, accept: bool, favorite: bool) -> usize {
+    fn respond(&self, uid: u32, ask: Option<u64>, accept: bool, trust: bool) -> usize {
         let asks = self.asks.lock().unwrap();
         let mut n = 0;
         for a in asks.iter() {
             if (uid == 0 || a.uid == uid) && ask.is_none_or(|id| id == a.id) {
                 let mut answer = a.answer.lock().unwrap();
                 if answer.is_none() {
-                    a.favorite.store(favorite, Ordering::SeqCst);
+                    a.trust.store(trust, Ordering::SeqCst);
                     *answer = Some(accept);
                     a.cond.notify_all();
                     n += 1;
@@ -591,14 +587,22 @@ impl Daemon {
         if tcp.peek(&mut first)? == 1 && first[0] != 0x16 {
             let mut reader = BufReader::with_capacity(64 * 1024, tcp);
             let req = http::read_request(&mut reader)?;
-            let reply = self.route(&req, &mut reader, peer, false);
+            let reply = self.route(&req, &mut reader, peer, None);
             return self.write_reply(reader.get_mut(), reply);
         }
         let conn = ServerConnection::new(self.server_tls.clone()).map_err(io::Error::other)?;
         let stream = StreamOwned::new(conn, tcp);
         let mut reader = BufReader::with_capacity(256 * 1024, stream);
         let req = http::read_request(&mut reader)?;
-        let reply = self.route(&req, &mut reader, peer, true);
+        // The certificate the sender presented (the handshake is done once
+        // the request is read): its fingerprint is proven.
+        let proven = reader
+            .get_ref()
+            .conn
+            .peer_certificates()
+            .and_then(|c| c.first())
+            .map(|c| tls::fingerprint(c));
+        let reply = self.route(&req, &mut reader, peer, Some(proven));
         let stream = reader.get_mut();
         self.write_reply(stream, reply)?;
         stream.conn.send_close_notify();
@@ -662,20 +666,22 @@ impl Daemon {
         req: &http::Request,
         reader: &mut R,
         peer: IpAddr,
-        tls: bool,
+        // None: plain HTTP; Some(fingerprint proven by the sender's
+        // certificate, if it presented one): HTTPS.
+        tls: Option<Option<String>>,
     ) -> Reply {
         let route = req.path.strip_prefix(API).unwrap_or("");
         let len = req.body_len();
         let chunked = req.chunked();
         // Plain HTTP: only the share via link (its page and its files).
-        if !tls {
+        let Some(proven) = tls else {
             return match (req.method.as_str(), req.path.as_str()) {
                 ("GET", "/") => self.share_page(req, peer),
                 ("GET", "/favicon.ico") => Reply::Json(404, None),
                 _ if req.path.starts_with(API) => self.share_api(req, route, peer),
                 _ => Reply::Html(404, String::new()),
             };
-        }
+        };
         if req.path == "/" && req.method == "GET" {
             return self.share_page(req, peer);
         }
@@ -698,7 +704,9 @@ impl Daemon {
                     .ok()
                     .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
                 {
-                    Some(v) => self.prepare_upload(&v, req.query.get("pin"), peer),
+                    Some(v) => {
+                        self.prepare_upload(&v, req.query.get("pin"), peer, proven.as_deref())
+                    }
                     None => (400, None),
                 }
             }
@@ -786,7 +794,7 @@ impl Daemon {
                 .collect(),
             download: true,
             answer: Mutex::new(None),
-            favorite: AtomicBool::new(false),
+            trust: AtomicBool::new(false),
             cond: Condvar::new(),
         });
         let yes = self.wait_answer(&ask);
@@ -915,15 +923,11 @@ impl Daemon {
         v: &Value,
         pin: Option<&String>,
         peer: IpAddr,
+        proven: Option<&str>,
     ) -> (u16, Option<Value>) {
-        let (visible, port, cfg_pin, auto) = {
+        let (visible, port, cfg_pin) = {
             let c = self.config.lock().unwrap();
-            (
-                c.visibility.open(),
-                c.port,
-                c.pin.clone(),
-                c.auto_accept_favorites,
-            )
+            (c.visibility.open(), c.port, c.pin.clone())
         };
         if !visible {
             return (403, None);
@@ -931,20 +935,16 @@ impl Daemon {
         let Some(mut dev) = Device::from_info(&v["info"], peer, port, config::now()) else {
             return (400, None);
         };
-        // In HTTPS the fingerprint a sender claims is not proven (it has no
-        // client certificate); a favorite is trusted by what it claims only
-        // together with the address it was last seen at.
-        let favorite = self.config.lock().unwrap().favorite(&dev.fingerprint)
-            && self
-                .devices
-                .lock()
-                .unwrap()
-                .get(&dev.fingerprint)
-                .is_some_and(|d| d.ip == peer);
+        // Trusted: the fingerprint it claims is on the list AND proven by
+        // the certificate it presented in the handshake. A name or an
+        // address proves nothing; without a certificate it asks as usual.
+        let trusted = proven.is_some_and(|p| {
+            p.eq_ignore_ascii_case(&dev.fingerprint) && self.config.lock().unwrap().is_trusted(p)
+        });
         dev.seen = config::now();
         self.remember(dev.clone());
         if let Some(p) = &cfg_pin
-            && !(favorite && auto)
+            && !trusted
             && pin != Some(p)
         {
             return (401, None);
@@ -1031,7 +1031,8 @@ impl Daemon {
             return (403, None);
         }
         let names: Vec<String> = summary.iter().map(|f| f.0.clone()).collect();
-        let accepted = if favorite && auto {
+        let accepted = if trusted {
+            log!("{} is trusted: saved right away", dev.alias);
             true
         } else {
             let ask = Arc::new(Ask {
@@ -1043,15 +1044,19 @@ impl Daemon {
                 files: summary,
                 download: false,
                 answer: Mutex::new(None),
-                favorite: AtomicBool::new(false),
+                trust: AtomicBool::new(false),
                 cond: Condvar::new(),
             });
             let yes = self.wait_answer(&ask);
-            if yes && ask.favorite.load(Ordering::SeqCst) && !dev.fingerprint.is_empty() {
+            // Trusted from now on, by the fingerprint its certificate
+            // proved (the one it claims, when it presented none: then it
+            // is asked again until it proves it).
+            let fingerprint = proven.unwrap_or(&dev.fingerprint).to_string();
+            if yes && ask.trust.load(Ordering::SeqCst) && !fingerprint.is_empty() {
                 let _ = self.change(|c| {
-                    if !c.favorite(&dev.fingerprint) {
-                        c.favorites.push(Favorite {
-                            fingerprint: dev.fingerprint.clone(),
+                    if !c.is_trusted(&fingerprint) {
+                        c.trusted.push(Trusted {
+                            fingerprint,
                             alias: dev.alias.clone(),
                             address: None,
                         });
@@ -1356,8 +1361,7 @@ impl Daemon {
             "pin": c.pin.is_some(),
             // The PIN itself only for who may change it (the user at the computer).
             "pinValue": if uid == 0 || Some(uid) == active_uid() { c.pin.clone() } else { None },
-            "favorites": c.favorites.iter().map(|f| json!({"fingerprint": f.fingerprint, "alias": f.alias, "address": f.address})).collect::<Vec<_>>(),
-            "autoAcceptFavorites": c.auto_accept_favorites,
+            "trusted": c.trusted_json(),
             "scanSubnet": c.scan_subnet,
             "sharing": self.share.lock().unwrap().is_some(),
             "requests": asks,
@@ -1434,7 +1438,7 @@ impl Daemon {
                     uid,
                     msg["id"].as_u64(),
                     msg["accept"].as_bool().unwrap_or(false),
-                    msg["favorite"].as_bool().unwrap_or(false),
+                    msg["trust"].as_bool().unwrap_or(false),
                 );
                 Ok(
                     json!({"ok": n > 0, "answered": n, "error": if n == 0 { "no request waiting" } else { "" }}),
@@ -1468,12 +1472,7 @@ impl Daemon {
                 }
                 self.change(|c| c.pin = p)
             }
-            "auto-accept" => {
-                self.may_change(uid)?;
-                let on = msg["value"].as_bool().unwrap_or(true);
-                self.change(|c| c.auto_accept_favorites = on)
-            }
-            "favorite-add" => {
+            "trust-add" => {
                 self.may_change(uid)?;
                 let to = msg["value"].as_str().unwrap_or("").trim();
                 let dev = self.find_device(to)?;
@@ -1484,8 +1483,9 @@ impl Daemon {
                 let by_address = is_address(to);
                 let address = by_address.then(|| format!("{}:{}", dev.ip, dev.port));
                 self.change(|c| {
-                    c.favorites.retain(|f| f.fingerprint != dev.fingerprint);
-                    c.favorites.push(Favorite {
+                    c.trusted
+                        .retain(|f| !f.fingerprint.eq_ignore_ascii_case(&dev.fingerprint));
+                    c.trusted.push(Trusted {
                         fingerprint: dev.fingerprint.clone(),
                         alias: dev.alias.clone(),
                         address,
@@ -1509,11 +1509,11 @@ impl Daemon {
                 Ok(json!({"ok": true}))
             }
             "share" => self.share_files(conn, uid, msg, fds),
-            "favorite-remove" => {
+            "trust-remove" => {
                 self.may_change(uid)?;
                 let v = msg["value"].as_str().unwrap_or("").to_lowercase();
                 self.change(|c| {
-                    c.favorites.retain(|f| {
+                    c.trusted.retain(|f| {
                         f.fingerprint.to_lowercase() != v && f.alias.to_lowercase() != v
                     })
                 })
