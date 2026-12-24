@@ -13,6 +13,10 @@
 #
 # The window (GTK 4, libadwaita) is the workspace member window/
 # (xshare-window): it uses this crate as a library.
+#
+# Credits: the protocol is LocalSend's (https://localsend.org, specification
+# https://github.com/localsend/protocol, by the LocalSend project); this is
+# a new implementation, with no LocalSend code (docs/xshare.md, "Credits").
 [workspace]
 members = [".", "window"]
 

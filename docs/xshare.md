@@ -205,3 +205,16 @@ browser, then screenshots of the quick settings, every window, the
 notification and the Files menu (printed in the job log as `PNG64 <name>`
 base64 lines: `grep '^PNG64 share ' log | cut -d' ' -f3 | base64 -d >
 share.png`).
+
+## Credits
+
+- **[LocalSend](https://localsend.org)** by the LocalSend project
+  ([github.com/localsend](https://github.com/localsend)): xshare speaks the
+  LocalSend protocol v2 as its
+  [specification](https://github.com/localsend/protocol) describes it
+  (discovery, `register`, `prepare-upload`, `upload`, `cancel`, the
+  download API, the certificate fingerprint as identity), so it works with
+  the LocalSend apps. xshare is a new implementation in Rust: it contains
+  no LocalSend code.
+- The Rust crates in `source/Cargo.toml` (each under its own license),
+  GTK 4 and libadwaita for the window.
