@@ -159,10 +159,31 @@ msgstr ""
 msgid "Port"
 msgstr ""
 
-msgid "Add to Favorites"
+msgid "Trust This Device"
+msgstr ""
+
+msgid "What it sends is saved right away"
 msgstr ""
 
 msgid "Add"
+msgstr ""
+
+msgid "Add a Trusted Device"
+msgstr ""
+
+msgid "What a trusted device sends is saved right away, without a question. Trust only your own devices."
+msgstr ""
+
+msgid "Looking for devices nearby…"
+msgstr ""
+
+msgid "By IP Address…"
+msgstr ""
+
+msgid "Already trusted"
+msgstr ""
+
+msgid "Looking for more…"
 msgstr ""
 
 msgid "Text or Link"
@@ -303,25 +324,13 @@ msgstr ""
 msgid "Change"
 msgstr ""
 
-msgid "Favorites"
+msgid "Trusted Devices"
 msgstr ""
 
-msgid "Save Right Away from Favorites"
+msgid "What they send is saved right away in the folder above, without a question or PIN."
 msgstr ""
 
-msgid "No question and no PIN for these devices"
-msgstr ""
-
-msgid "No favorites yet"
-msgstr ""
-
-msgid "Accept a request with “Add to favorites”, or add a device by its address"
-msgstr ""
-
-msgid "{address}, added by hand"
-msgstr ""
-
-msgid "Remove"
+msgid "Cannot Add the Device"
 msgstr ""
 
 msgid "Advanced"
@@ -331,6 +340,18 @@ msgid "Also Search Address by Address"
 msgstr ""
 
 msgid "If the network blocks automatic discovery"
+msgstr ""
+
+msgid "No trusted devices yet"
+msgstr ""
+
+msgid "Add one with +, or accept a request with “Trust this device”"
+msgstr ""
+
+msgid "{address}, added by hand"
+msgstr ""
+
+msgid "Remove"
 msgstr ""
 
 msgid "Incoming"
@@ -348,7 +369,7 @@ msgstr ""
 msgid "Wants to send you {files} · {size}"
 msgstr ""
 
-msgid "Add to favorites (next time, save right away)"
+msgid "Trust this device (next time, save right away)"
 msgstr ""
 
 msgid "Share"
@@ -414,6 +435,9 @@ msgstr ""
 msgid "Waiting…"
 msgstr ""
 
+msgid "Sharing stopped before the end. Try again."
+msgstr ""
+
 msgid "That PIN is not right"
 msgstr ""
 
@@ -433,9 +457,6 @@ msgid "{name} added"
 msgstr ""
 
 msgid "Device"
-msgstr ""
-
-msgid "Cannot Add the Device"
 msgstr ""
 
 msgid "No Sharing or LocalSend device answers at {address} ({e})."

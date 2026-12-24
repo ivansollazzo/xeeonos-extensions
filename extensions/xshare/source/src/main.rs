@@ -28,9 +28,9 @@ Usage:
                                      who can send to this device
   xshare name NEW NAME               the name the others see
   xshare pin off|NUMBER              ask senders for a PIN (4 to 12 digits)
-  xshare favorites                   list; favorites send without a question
-  xshare favorites add DEVICE | remove NAME|FINGERPRINT
-  xshare favorites auto on|off       accept favorites without asking
+  xshare trusted                     trusted devices: what they send is saved
+                                     right away, without a question or PIN
+  xshare trusted add DEVICE | remove NAME|FINGERPRINT
   xshare search-by-address on|off    also look address by address (networks
                                      that block the discovery)
 
@@ -274,16 +274,15 @@ fn status(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn favorites(args: &[String]) -> Result<(), String> {
+fn trusted(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         None => {
             let s = simple(json!({"op": "status"}))?;
-            let auto = s["autoAcceptFavorites"].as_bool() == Some(true);
-            println!(
-                "Accept favorites without asking: {}",
-                if auto { "on" } else { "off" }
-            );
-            for f in s["favorites"].as_array().into_iter().flatten() {
+            let list: Vec<&Value> = s["trusted"].as_array().into_iter().flatten().collect();
+            if list.is_empty() {
+                println!("No trusted devices.");
+            }
+            for f in list {
                 println!(
                     "{:<28} {}",
                     f["alias"].as_str().unwrap_or(""),
@@ -292,21 +291,19 @@ fn favorites(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        Some("add") => {
-            simple(json!({"op": "favorite-add", "value": args[1..].join(" ")})).map(|_| ())
+        Some("add") if args.len() > 1 => {
+            let v = simple(json!({"op": "trust-add", "value": args[1..].join(" ")}))?;
+            println!(
+                "Trusted: {} ({})",
+                v["device"]["alias"].as_str().unwrap_or(""),
+                v["device"]["fingerprint"].as_str().unwrap_or("")
+            );
+            Ok(())
         }
-        Some("remove") => {
-            simple(json!({"op": "favorite-remove", "value": args[1..].join(" ")})).map(|_| ())
+        Some("remove") if args.len() > 1 => {
+            simple(json!({"op": "trust-remove", "value": args[1..].join(" ")})).map(|_| ())
         }
-        Some("auto") => {
-            let on = match args.get(1).map(String::as_str) {
-                Some("on") => true,
-                Some("off") => false,
-                _ => return Err("usage: xshare favorites auto on|off".into()),
-            };
-            simple(json!({"op": "auto-accept", "value": on})).map(|_| ())
-        }
-        Some(other) => Err(format!("unknown: favorites {other}")),
+        _ => Err("usage: xshare trusted [add DEVICE | remove NAME|FINGERPRINT]".into()),
     }
 }
 
@@ -356,7 +353,7 @@ fn run(args: &[String]) -> Result<(), String> {
             };
             simple(json!({"op": "pin", "value": v})).map(|_| ())
         }
-        "favorites" => favorites(rest),
+        "trusted" => trusted(rest),
         "--version" => {
             println!("xshare {}", env!("CARGO_PKG_VERSION"));
             Ok(())

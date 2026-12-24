@@ -1,5 +1,5 @@
 //! The preferences: this device (name, folder, who can send), security
-//! (PIN), favorites, advanced (port, search address by address).
+//! (PIN), trusted devices, advanced (port, search address by address).
 
 use crate::{dialogs, service, util};
 use adw::prelude::*;
@@ -209,58 +209,50 @@ fn fill(dialog: &adw::PreferencesDialog, s: Value) {
     security.add(&pin_row);
     page.add(&security);
 
-    // Favorites.
-    let favorites = adw::PreferencesGroup::builder()
-        .title(tr("Favorites"))
+    // Trusted devices: what they send is saved right away.
+    let trusted = adw::PreferencesGroup::builder()
+        .title(tr("Trusted Devices"))
+        .description(tr(
+            "What they send is saved right away in the folder above, without a question or PIN.",
+        ))
         .build();
-    let auto = adw::SwitchRow::builder()
-        .title(tr("Save Right Away from Favorites"))
-        .subtitle(tr("No question and no PIN for these devices"))
-        .active(s["autoAcceptFavorites"] != false)
+    let add = gtk::Button::builder()
+        .icon_name("list-add-symbolic")
+        .tooltip_text(tr("Add a Trusted Device"))
+        .valign(gtk::Align::Center)
         .build();
+    add.add_css_class("flat");
+    trusted.set_header_suffix(Some(&add));
+    let rows: Rc<RefCell<Vec<gtk::Widget>>> = Rc::default();
+    let list: Rc<RefCell<Vec<Value>>> = Rc::new(RefCell::new(
+        s["trusted"].as_array().cloned().unwrap_or_default(),
+    ));
+    show_trusted(dialog, &trusted, &rows, &list);
     {
-        let d = dialog.clone();
-        auto.connect_active_notify(move |r| {
-            change(json!({"op": "auto-accept", "value": r.is_active()}), &d)
+        let (d, g, rows, list) = (dialog.clone(), trusted.clone(), rows.clone(), list.clone());
+        add.connect_clicked(move |_| {
+            let (d, g, rows, list) = (d.clone(), g.clone(), rows.clone(), list.clone());
+            glib::spawn_future_local(async move {
+                let known: Vec<String> = list
+                    .borrow()
+                    .iter()
+                    .filter_map(|f| f["fingerprint"].as_str().map(String::from))
+                    .collect();
+                let Some(value) = dialogs::pick_trusted(&d, &known).await else {
+                    return;
+                };
+                if let Err(e) = service::call(json!({"op": "trust-add", "value": value})).await {
+                    util::error(&d, &tr("Cannot Add the Device"), &e);
+                    return;
+                }
+                if let Ok(s) = service::call(json!({"op": "status"})).await {
+                    *list.borrow_mut() = s["trusted"].as_array().cloned().unwrap_or_default();
+                    show_trusted(&d, &g, &rows, &list);
+                }
+            });
         });
     }
-    favorites.add(&auto);
-    let list: Vec<Value> = s["favorites"].as_array().cloned().unwrap_or_default();
-    if list.is_empty() {
-        let none = adw::ActionRow::builder()
-            .title(tr("No favorites yet"))
-            .subtitle(tr("Accept a request with \u{201c}Add to favorites\u{201d}, or add a device by its address"))
-            .build();
-        none.add_css_class("dim-label");
-        favorites.add(&none);
-    }
-    for f in list {
-        let alias = f["alias"].as_str().unwrap_or("?").to_string();
-        let row = adw::ActionRow::builder()
-            .title(glib::markup_escape_text(&alias).as_str())
-            .build();
-        if let Some(a) = f["address"].as_str() {
-            row.set_subtitle(
-                &tr("{address}, added by hand").replace("{address}", a.trim_end_matches(":53317")),
-            );
-        }
-        row.add_prefix(&gtk::Image::from_icon_name("xshare-desktop-symbolic"));
-        let remove = gtk::Button::with_label(&tr("Remove"));
-        remove.set_valign(gtk::Align::Center);
-        let (d, r, g, fp) = (
-            dialog.clone(),
-            row.clone(),
-            favorites.clone(),
-            f["fingerprint"].as_str().unwrap_or("").to_string(),
-        );
-        remove.connect_clicked(move |_| {
-            change(json!({"op": "favorite-remove", "value": fp}), &d);
-            g.remove(&r);
-        });
-        row.add_suffix(&remove);
-        favorites.add(&row);
-    }
-    page.add(&favorites);
+    page.add(&trusted);
 
     // Advanced.
     let advanced = adw::PreferencesGroup::builder()
@@ -286,4 +278,52 @@ fn fill(dialog: &adw::PreferencesDialog, s: Value) {
     page.add(&advanced);
 
     dialog.add(&page);
+}
+
+/// The rows of the trusted devices (again after a change).
+fn show_trusted(
+    dialog: &adw::PreferencesDialog,
+    group: &adw::PreferencesGroup,
+    rows: &Rc<RefCell<Vec<gtk::Widget>>>,
+    list: &Rc<RefCell<Vec<Value>>>,
+) {
+    for r in rows.borrow_mut().drain(..) {
+        group.remove(&r);
+    }
+    if list.borrow().is_empty() {
+        let none = adw::ActionRow::builder()
+            .title(tr("No trusted devices yet"))
+            .subtitle(tr(
+                "Add one with +, or accept a request with \u{201c}Trust this device\u{201d}",
+            ))
+            .build();
+        none.add_css_class("dim-label");
+        group.add(&none);
+        rows.borrow_mut().push(none.upcast());
+    }
+    for f in list.borrow().iter() {
+        let alias = f["alias"].as_str().unwrap_or("?").to_string();
+        let row = adw::ActionRow::builder()
+            .title(glib::markup_escape_text(&alias).as_str())
+            .build();
+        if let Some(a) = f["address"].as_str() {
+            row.set_subtitle(
+                &tr("{address}, added by hand").replace("{address}", a.trim_end_matches(":53317")),
+            );
+        }
+        row.add_prefix(&gtk::Image::from_icon_name("xshare-desktop-symbolic"));
+        let remove = gtk::Button::with_label(&tr("Remove"));
+        remove.set_valign(gtk::Align::Center);
+        let fp = f["fingerprint"].as_str().unwrap_or("").to_string();
+        let (d, g, r, l) = (dialog.clone(), group.clone(), rows.clone(), list.clone());
+        remove.connect_clicked(move |_| {
+            change(json!({"op": "trust-remove", "value": fp}), &d);
+            l.borrow_mut()
+                .retain(|f| f["fingerprint"].as_str() != Some(fp.as_str()));
+            show_trusted(&d, &g, &r, &l);
+        });
+        row.add_suffix(&remove);
+        group.add(&row);
+        rows.borrow_mut().push(row.upcast());
+    }
 }

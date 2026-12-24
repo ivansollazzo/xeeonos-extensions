@@ -168,9 +168,6 @@ msgstr ""
 msgid "Port"
 msgstr "Port"
 
-msgid "Add to Favorites"
-msgstr "Ajouter aux favoris"
-
 msgid "Add"
 msgstr "Ajouter"
 
@@ -316,24 +313,6 @@ msgstr "Qui vous envoie quelque chose doit le saisir"
 msgid "Change"
 msgstr "Modifier"
 
-msgid "Favorites"
-msgstr "Favoris"
-
-msgid "Save Right Away from Favorites"
-msgstr "Enregistrer tout de suite depuis les favoris"
-
-msgid "No question and no PIN for these devices"
-msgstr "Pas de question ni de code PIN pour ces appareils"
-
-msgid "No favorites yet"
-msgstr "Pas encore de favori"
-
-msgid ""
-"Accept a request with “Add to favorites”, or add a device by its address"
-msgstr ""
-"Acceptez une demande avec « Ajouter aux favoris », ou ajoutez un appareil "
-"par son adresse"
-
 msgid "{address}, added by hand"
 msgstr "{address}, ajouté à la main"
 
@@ -363,9 +342,6 @@ msgstr "Veut télécharger ce que vous partagez par lien · {size}"
 
 msgid "Wants to send you {files} · {size}"
 msgstr "Veut vous envoyer {files} · {size}"
-
-msgid "Add to favorites (next time, save right away)"
-msgstr "Ajouter aux favoris (la prochaine fois, enregistrer tout de suite)"
 
 msgid "Share"
 msgstr "Partager"
@@ -440,6 +416,9 @@ msgstr "Envoi impossible"
 msgid "Waiting…"
 msgstr "En attente…"
 
+msgid "Sharing stopped before the end. Try again."
+msgstr "Le partage s’est arrêté avant la fin. Réessayez."
+
 msgid "That PIN is not right"
 msgstr "Ce code PIN n'est pas correct"
 
@@ -499,3 +478,42 @@ msgstr "{first} et 1 autre"
 
 msgid "{first} and {n} more"
 msgstr "{first} et {n} autres"
+
+msgid "Trust This Device"
+msgstr "Faire confiance à cet appareil"
+
+msgid "What it sends is saved right away"
+msgstr "Ce qu’il envoie est enregistré tout de suite"
+
+msgid "Add a Trusted Device"
+msgstr "Ajouter un appareil de confiance"
+
+msgid "What a trusted device sends is saved right away, without a question. Trust only your own devices."
+msgstr "Ce qu’envoie un appareil de confiance est enregistré tout de suite, sans question. Ne faites confiance qu’à vos propres appareils."
+
+msgid "Looking for devices nearby…"
+msgstr "Recherche des appareils à proximité…"
+
+msgid "Looking for more…"
+msgstr "Recherche d’autres appareils…"
+
+msgid "By IP Address…"
+msgstr "Par adresse IP…"
+
+msgid "Already trusted"
+msgstr "Déjà de confiance"
+
+msgid "Trusted Devices"
+msgstr "Appareils de confiance"
+
+msgid "What they send is saved right away in the folder above, without a question or PIN."
+msgstr "Ce qu’ils envoient est enregistré tout de suite dans le dossier ci-dessus, sans question ni code PIN."
+
+msgid "No trusted devices yet"
+msgstr "Aucun appareil de confiance pour l’instant"
+
+msgid "Add one with +, or accept a request with “Trust this device”"
+msgstr "Ajoutez-en un avec +, ou acceptez une demande avec « Faire confiance à cet appareil »"
+
+msgid "Trust this device (next time, save right away)"
+msgstr "Faire confiance à cet appareil (la prochaine fois, enregistrer tout de suite)"
