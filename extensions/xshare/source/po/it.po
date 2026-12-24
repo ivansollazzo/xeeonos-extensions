@@ -438,6 +438,9 @@ msgstr "Impossibile inviare"
 msgid "Waiting…"
 msgstr "In attesa…"
 
+msgid "Sharing stopped before the end. Try again."
+msgstr "La condivisione si è interrotta prima della fine. Riprova."
+
 msgid "That PIN is not right"
 msgstr "Il PIN non è corretto"
 

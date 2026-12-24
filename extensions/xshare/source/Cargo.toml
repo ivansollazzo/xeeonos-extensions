@@ -36,7 +36,7 @@ rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"]
 # The desktop notifications (session bus) of the agent.
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
 # Local socket with file descriptors (SCM_RIGHTS), peer credentials, sockets.
-nix = { version = "0.30", features = ["socket", "uio", "net", "user", "fs"] }
+nix = { version = "0.30", features = ["socket", "uio", "net", "user", "fs", "resource"] }
 
 [profile.release]
 # Small, fast binary: optimize, strip symbols, link-time optimization.

@@ -414,6 +414,9 @@ msgstr ""
 msgid "Waiting…"
 msgstr ""
 
+msgid "Sharing stopped before the end. Try again."
+msgstr ""
+
 msgid "That PIN is not right"
 msgstr ""
 

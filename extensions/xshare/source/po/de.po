@@ -440,6 +440,9 @@ msgstr "Senden nicht möglich"
 msgid "Waiting…"
 msgstr "Warten…"
 
+msgid "Sharing stopped before the end. Try again."
+msgstr "Die Freigabe wurde vor dem Ende unterbrochen. Versuche es erneut."
+
 msgid "That PIN is not right"
 msgstr "Diese PIN ist nicht richtig"
 

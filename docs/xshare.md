@@ -78,6 +78,9 @@ Files menu have their own small tables (`WORDS`).
   system user `xshare` (systemd-sysusers) with `ProtectHome=yes` and a strict
   sandbox. It never opens a user's file itself: whoever owns the file opens
   it and hands over the open descriptor (`SCM_RIGHTS`).
+  A folder can be thousands of files (up to 10,000): the command line and
+  the window send them 100 per message on the local socket (names and
+  descriptors together), and the service puts the request back together.
 - **One agent per user at the computer.** When something arrives, the
   service starts `xshare-agent@<uid>.service` for the active user of seat0
   (polkit rule `50-xshare.rules`: the user `xshare` may start only these

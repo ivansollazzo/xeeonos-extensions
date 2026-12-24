@@ -584,7 +584,7 @@ async fn send(ui: Rc<Ui>, device: Value, pin: Option<String>) {
             }
             Ok(Err(_)) => {
                 break Some(
-                    json!({"state": "failed", "error": "the service closed the connection"}),
+                    json!({"state": "failed", "error": tr("Sharing stopped before the end. Try again.")}),
                 );
             }
             Err(_) => break None,
