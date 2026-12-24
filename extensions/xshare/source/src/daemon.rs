@@ -148,6 +148,8 @@ pub fn run() -> io::Result<()> {
         std::env::var("STATE_DIRECTORY").unwrap_or_else(|_| "/var/lib/xshare".to_string()),
     );
     std::fs::create_dir_all(&dir)?;
+    // A folder being sent keeps each of its files open here.
+    ipc::raise_open_files_limit();
     let id = tls::identity(&dir)?;
     let config = Config::load(&dir);
     let port = config.port;
@@ -1295,8 +1297,16 @@ impl Daemon {
         let Ok(uid) = conn.peer_uid() else {
             return;
         };
-        let Ok(Some((msg, fds))) = conn.recv() else {
-            return;
+        let (msg, fds) = match conn.recv_request() {
+            Ok(Some(x)) => x,
+            Ok(None) => return,
+            // Say why, rather than hang up (the window would only know
+            // "the service closed the connection").
+            Err(e) => {
+                log!("a local request could not be read: {e}");
+                let _ = conn.send(&json!({"ok": false, "error": e.to_string()}));
+                return;
+            }
         };
         if msg["hello"].as_str() == Some("agent") {
             self.run_agent(conn, uid);

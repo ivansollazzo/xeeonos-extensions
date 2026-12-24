@@ -5,7 +5,8 @@
 # text, share via link (the page for browsers), history;
 # then a LocalSend v2 client made of curl (as a phone would talk to it):
 # discovery answer, hidden, accept, refuse, PIN, a damaged file, a name that
-# tries to leave Downloads; and `xshare send` to itself (files and a folder).
+# tries to leave Downloads; and `xshare send` to itself (files, a folder,
+# a folder of 300 files).
 # The files received must be in the test user's Downloads, owned by them,
 # created by their agent (started by the service through polkit).
 set -euo pipefail
@@ -223,6 +224,19 @@ expect '^exit 0' "$(cat "$work/send")"
 same "$work/note.txt" "$downloads/note.txt"
 same "$work/album/a.txt" "$downloads/album/a.txt"
 same "$work/album/sub/b.txt" "$downloads/album/sub/b.txt"
+
+# A big folder: more files than one message on the local socket carries
+# (they go in several), and than the 16 the service once had room for.
+mkdir -p "$work/Work/docs"
+for i in $(seq 300); do echo "file $i" > "$work/Work/docs/$i.txt"; done
+(xshare send 127.0.0.1 "$work/Work" --quiet > "$work/send" 2>&1; echo "exit $?" >> "$work/send") &
+wait_request
+xshare accept
+wait
+cat "$work/send"
+expect '^exit 0' "$(cat "$work/send")"
+test "$(find "$downloads/Work/docs" -type f | wc -l)" = 300 || fail "not all 300 files arrived"
+same "$work/Work/docs/300.txt" "$downloads/Work/docs/300.txt"
 
 # ---- Text, share via link, history (the service) ----------------------
 
