@@ -1,8 +1,12 @@
 //! The small questions over the window: a PIN, a device by its address, a
-//! text or a link.
+//! trusted device to add, a text or a link.
 
+use crate::{service, util};
 use adw::prelude::*;
 use gtk::glib;
+use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::rc::Rc;
 use xshare::i18n::tr;
 
 fn pin_entry() -> gtk::Entry {
@@ -98,8 +102,9 @@ pub fn spaced_pin(p: &str) -> String {
     out
 }
 
-/// A device by its address: ("192.168.1.40:53317", add to favorites).
-pub async fn add_device(parent: &impl IsA<gtk::Widget>) -> Option<(String, bool)> {
+/// A device by its address: ("192.168.1.40:53317", trust it). With
+/// `trusting`, the device is to be trusted and no switch is shown.
+pub async fn add_device(parent: &impl IsA<gtk::Widget>, trusting: bool) -> Option<(String, bool)> {
     let d = adw::AlertDialog::new(
         Some(&tr("Add Device")),
         Some(&tr(
@@ -118,13 +123,16 @@ pub async fn add_device(parent: &impl IsA<gtk::Widget>) -> Option<(String, bool)
         .build();
     port.set_input_purpose(gtk::InputPurpose::Digits);
     port.add_css_class("mono");
-    let fav = adw::SwitchRow::builder()
-        .title(tr("Add to Favorites"))
-        .active(true)
+    let trust = adw::SwitchRow::builder()
+        .title(tr("Trust This Device"))
+        .subtitle(tr("What it sends is saved right away"))
+        .active(trusting)
         .build();
     list.append(&ip);
     list.append(&port);
-    list.append(&fav);
+    if !trusting {
+        list.append(&trust);
+    }
     d.set_extra_child(Some(&list));
     d.add_response("cancel", &tr("Cancel"));
     d.add_response("add", &tr("Add"));
@@ -151,8 +159,119 @@ pub async fn add_device(parent: &impl IsA<gtk::Widget>) -> Option<(String, bool)
     let p: u16 = port.text().trim().parse().ok()?;
     Some((
         std::net::SocketAddr::new(addr, p).to_string(),
-        fav.is_active(),
+        trust.is_active(),
     ))
+}
+
+/// A device to trust: one of the devices nearby (looked for while the
+/// dialog is open), or one by its address. What `trust-add` takes: a
+/// fingerprint, or an address.
+pub async fn pick_trusted(parent: &impl IsA<gtk::Widget>, trusted: &[String]) -> Option<String> {
+    let d = adw::AlertDialog::new(
+        Some(&tr("Add a Trusted Device")),
+        Some(&tr(
+            "What a trusted device sends is saved right away, without a question. Trust only your own devices.",
+        )),
+    );
+    let list = gtk::ListBox::new();
+    list.add_css_class("boxed-list");
+    list.set_selection_mode(gtk::SelectionMode::None);
+    let looking = adw::ActionRow::builder()
+        .title(tr("Looking for devices nearby…"))
+        .build();
+    let spinner = gtk::Spinner::new();
+    spinner.start();
+    looking.add_prefix(&spinner);
+    list.append(&looking);
+    let by_address = adw::ActionRow::builder()
+        .title(tr("By IP Address…"))
+        .activatable(true)
+        .build();
+    by_address.add_prefix(&gtk::Image::from_icon_name("network-wired-symbolic"));
+    by_address.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+    list.append(&by_address);
+    let scroll = gtk::ScrolledWindow::builder()
+        .child(&list)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .max_content_height(320)
+        .min_content_width(340)
+        .build();
+    d.set_extra_child(Some(&scroll));
+    d.add_response("cancel", &tr("Cancel"));
+    d.set_close_response("cancel");
+
+    // The pick: Some(fingerprint), or Some("") for "by address".
+    let picked: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    {
+        let (d, picked) = (d.clone(), picked.clone());
+        by_address.connect_activated(move |_| {
+            *picked.borrow_mut() = Some(String::new());
+            d.close();
+        });
+    }
+    // Look for devices while the dialog is open; each one once.
+    {
+        let weak = d.downgrade();
+        let (list, looking, picked) = (list.clone(), looking.clone(), picked.clone());
+        let trusted: Vec<String> = trusted.iter().map(|f| f.to_uppercase()).collect();
+        glib::spawn_future_local(async move {
+            let mut shown: Vec<String> = Vec::new();
+            let mut wait = 1500;
+            loop {
+                let r = service::call(json!({"op": "scan", "ms": wait})).await;
+                let Some(d) = weak.upgrade() else { break };
+                if picked.borrow().is_some() || !d.is_mapped() {
+                    break;
+                }
+                let devices: Vec<Value> = r
+                    .ok()
+                    .and_then(|v| v["devices"].as_array().cloned())
+                    .unwrap_or_default();
+                for dev in devices {
+                    let Some(fp) = dev["fingerprint"].as_str().filter(|f| !f.is_empty()) else {
+                        continue;
+                    };
+                    let fp = fp.to_string();
+                    if shown.contains(&fp) {
+                        continue;
+                    }
+                    shown.push(fp.clone());
+                    let row = adw::ActionRow::builder()
+                        .title(
+                            glib::markup_escape_text(dev["alias"].as_str().unwrap_or("?")).as_str(),
+                        )
+                        .subtitle(glib::markup_escape_text(&util::device_subtitle(&dev)).as_str())
+                        .build();
+                    row.add_prefix(&gtk::Image::from_icon_name(util::device_icon(&dev)));
+                    if trusted.contains(&fp.to_uppercase()) {
+                        row.set_subtitle(&tr("Already trusted"));
+                        row.set_sensitive(false);
+                    } else {
+                        row.set_activatable(true);
+                        let (d, picked) = (d.clone(), picked.clone());
+                        row.connect_activated(move |_| {
+                            *picked.borrow_mut() = Some(fp.clone());
+                            d.close();
+                        });
+                    }
+                    list.insert(&row, looking.index());
+                }
+                looking.set_title(&if shown.is_empty() {
+                    tr("Looking for devices nearby…")
+                } else {
+                    tr("Looking for more…")
+                });
+                wait = 3000;
+            }
+        });
+    }
+    d.choose_future(Some(parent)).await;
+    let pick = picked.borrow_mut().take()?;
+    if pick.is_empty() {
+        return add_device(parent, true).await.map(|(address, _)| address);
+    }
+    Some(pick)
 }
 
 /// A text or a link to send.

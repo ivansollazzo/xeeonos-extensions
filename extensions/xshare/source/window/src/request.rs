@@ -1,5 +1,5 @@
 //! An incoming request in detail (a click on its notification): who, what,
-//! "add to favorites", Decline / Accept. After the answer the window closes
+//! "trust this device", Decline / Accept. After the answer the window closes
 //! and the transfer goes on in the background.
 
 use crate::{service, util};
@@ -118,17 +118,17 @@ fn fill(window: &adw::ApplicationWindow, body: &gtk::Box, r: Value) {
         .build();
     body.append(&scroll);
 
-    let fav_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    fav_box.set_margin_top(14);
-    let fav = gtk::Switch::new();
-    fav.set_valign(gtk::Align::Center);
-    fav_box.append(&fav);
-    let fl = gtk::Label::new(Some(&tr("Add to favorites (next time, save right away)")));
-    fl.set_xalign(0.0);
-    fl.set_wrap(true);
-    fav_box.append(&fl);
+    let trust_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    trust_box.set_margin_top(14);
+    let trust = gtk::Switch::new();
+    trust.set_valign(gtk::Align::Center);
+    trust_box.append(&trust);
+    let tl = gtk::Label::new(Some(&tr("Trust this device (next time, save right away)")));
+    tl.set_xalign(0.0);
+    tl.set_wrap(true);
+    trust_box.append(&tl);
     if !download && r["fingerprint"].as_str().is_some_and(|f| !f.is_empty()) {
-        body.append(&fav_box);
+        body.append(&trust_box);
     }
 
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -147,11 +147,11 @@ fn fill(window: &adw::ApplicationWindow, body: &gtk::Box, r: Value) {
 
     for (button, accept) in [(no, false), (yes, true)] {
         let window = window.clone();
-        let fav = fav.clone();
+        let trust = trust.clone();
         button.connect_clicked(move |_| {
             let window = window.clone();
             let msg =
-                json!({"op": "respond", "id": id, "accept": accept, "favorite": fav.is_active()});
+                json!({"op": "respond", "id": id, "accept": accept, "trust": trust.is_active()});
             glib::spawn_future_local(async move {
                 let _ = service::call(msg).await;
                 window.close();

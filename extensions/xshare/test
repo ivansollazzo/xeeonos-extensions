@@ -4,8 +4,9 @@
 # The service and its user, the firewall, a GNOME session for a test user;
 # text, share via link (the page for browsers), history;
 # then a LocalSend v2 client made of curl (as a phone would talk to it):
-# discovery answer, hidden, accept, refuse, PIN, a damaged file, a name that
-# tries to leave Downloads; and `xshare send` to itself (files and a folder).
+# discovery answer, hidden, accept, refuse, PIN, trusted devices, a damaged
+# file, a name that tries to leave Downloads; and `xshare send` to itself
+# (files, a folder, a folder of 300 files).
 # The files received must be in the test user's Downloads, owned by them,
 # created by their agent (started by the service through polkit).
 set -euo pipefail
@@ -208,6 +209,32 @@ prepare "?pin=4815" "$(files pin.txt "$nsize" "$nsum")" accept
 test "$(cat "$work/code")" = 200
 sid=$(jq -r .sessionId "$work/prep")
 test "$(code "$api/cancel?sessionId=$sid")" = 200
+
+# Trusted devices: saved right away, without a question and without the
+# PIN (still on), but only for a sender that proves the fingerprint with
+# its certificate. The "phone" here is curl with the service's own
+# certificate (root reads it), trusted by its address.
+own=$(xshare status | sed -n 's/^Fingerprint: *//p')
+expect "$own" "$(xshare trusted add 127.0.0.1)"
+expect "$own" "$(xshare trusted)"
+trusted_info=${info//TESTPHONE/$own}
+trusted_files() { info=$trusted_info files "$@"; }
+cert=(--cert /var/lib/xshare/cert.pem --key /var/lib/xshare/key.pem)
+echo trusted > "$work/trusted.txt"
+tsize=$(stat -c %s "$work/trusted.txt"); tsum=$(sha256sum "$work/trusted.txt" | cut -d' ' -f1)
+test "$(curl -sk "${cert[@]}" -o "$work/prep" -w '%{http_code}' -X POST "$api/prepare-upload" \
+    -d "$(trusted_files trusted.txt "$tsize" "$tsum")")" = 200 || fail "a trusted device was not let in"
+sid=$(jq -r .sessionId "$work/prep"); token=$(jq -r .files.f1 "$work/prep")
+test "$(code "${cert[@]}" "$api/upload?sessionId=$sid&fileId=f1&token=$token" --data-binary @"$work/trusted.txt")" = 200
+same "$work/trusted.txt" "$downloads/trusted.txt"
+# The same fingerprint claimed without the certificate: the PIN, as anyone.
+test "$(code "$api/prepare-upload" -d "$(trusted_files claimed.txt "$tsize" "$tsum")")" = 401 ||
+    fail "a claimed fingerprint was trusted"
+# And with the PIN it is asked like anyone else.
+prepare "?pin=4815" "$(trusted_files claimed.txt "$tsize" "$tsum")" reject
+test "$(cat "$work/code")" = 403
+xshare trusted remove "$own"
+test "$(xshare trusted)" = "No trusted devices."
 xshare pin off
 
 # xshare send to itself: two files and a folder, the user accepts.
@@ -223,6 +250,19 @@ expect '^exit 0' "$(cat "$work/send")"
 same "$work/note.txt" "$downloads/note.txt"
 same "$work/album/a.txt" "$downloads/album/a.txt"
 same "$work/album/sub/b.txt" "$downloads/album/sub/b.txt"
+
+# A big folder: more files than one message on the local socket carries
+# (they go in several), and than the 16 the service once had room for.
+mkdir -p "$work/Work/docs"
+for i in $(seq 300); do echo "file $i" > "$work/Work/docs/$i.txt"; done
+(xshare send 127.0.0.1 "$work/Work" --quiet > "$work/send" 2>&1; echo "exit $?" >> "$work/send") &
+wait_request
+xshare accept
+wait
+cat "$work/send"
+expect '^exit 0' "$(cat "$work/send")"
+test "$(find "$downloads/Work/docs" -type f | wc -l)" = 300 || fail "not all 300 files arrived"
+same "$work/Work/docs/300.txt" "$downloads/Work/docs/300.txt"
 
 # ---- Text, share via link, history (the service) ----------------------
 

@@ -1,5 +1,7 @@
 //! The LocalSend protocol v2 (https://github.com/localsend/protocol): the
 //! device information every message carries, and the names of the routes.
+//! The protocol and its specification are the LocalSend project's
+//! (https://localsend.org); this is our own implementation of it.
 
 use serde_json::{Value, json};
 use std::net::IpAddr;

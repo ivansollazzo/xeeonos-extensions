@@ -584,7 +584,7 @@ async fn send(ui: Rc<Ui>, device: Value, pin: Option<String>) {
             }
             Ok(Err(_)) => {
                 break Some(
-                    json!({"state": "failed", "error": "the service closed the connection"}),
+                    json!({"state": "failed", "error": tr("Sharing stopped before the end. Try again.")}),
                 );
             }
             Err(_) => break None,
@@ -624,14 +624,10 @@ async fn send(ui: Rc<Ui>, device: Value, pin: Option<String>) {
 }
 
 async fn add_device(ui: Rc<Ui>) {
-    let Some((address, favorite)) = dialogs::add_device(&ui.window).await else {
+    let Some((address, trust)) = dialogs::add_device(&ui.window, false).await else {
         return;
     };
-    let op = if favorite {
-        "favorite-add"
-    } else {
-        "add-device"
-    };
+    let op = if trust { "trust-add" } else { "add-device" };
     match service::call(json!({"op": op, "value": address})).await {
         Ok(v) => {
             ui.grid.update(&[v["device"].clone()]);

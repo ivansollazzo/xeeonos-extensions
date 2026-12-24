@@ -7,16 +7,28 @@ use std::fs::File;
 use std::os::fd::AsRawFd;
 use std::path::Path;
 
-/// Most descriptors one message can carry (SCM_RIGHTS allows 253).
-pub const MAX_FILES: usize = 200;
+pub use crate::ipc::MAX_FILES;
 
-/// A connection to the service, with a message (and open files) sent.
+/// A connection to the service, with a message (and open files) sent. The
+/// files go with the names in msg["files"], in as many messages as it
+/// takes (a folder can be thousands of files).
 pub fn open(msg: &Value, fds: &[File]) -> Result<Conn, String> {
     let conn = Conn::connect(ipc::SOCKET).map_err(|e| {
         format!("cannot reach the Sharing service ({e}); is xshared.service running?")
     })?;
     let raw: Vec<i32> = fds.iter().map(|f| f.as_raw_fd()).collect();
-    conn.send_fds(msg, &raw).map_err(|e| e.to_string())?;
+    if raw.is_empty() {
+        conn.send(msg)
+    } else {
+        let names: Vec<String> = msg["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|n| n.as_str().map(String::from))
+            .collect();
+        conn.send_request(msg, &names, &raw)
+    }
+    .map_err(|e| e.to_string())?;
     Ok(conn)
 }
 
@@ -43,6 +55,7 @@ pub fn simple(msg: Value) -> Result<Value, String> {
 /// Files to send: a folder is sent whole, each file named by its path
 /// inside the folder ("Trip/day 1/x.jpg"), as LocalSend does.
 pub fn collect(path: &Path, prefix: &str, out: &mut Vec<(String, File)>) -> Result<(), String> {
+    ipc::raise_open_files_limit();
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

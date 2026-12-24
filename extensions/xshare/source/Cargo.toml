@@ -8,11 +8,15 @@
 #   xshare agent    xshare-agent@<uid>.service, started by the daemon as the
 #                   user who is at the computer: notifications, and the files
 #                   in the user's Downloads (the daemon never opens the home)
-#   xshare send|list|share|status|history|accept|reject|visibility|name|pin|favorites
+#   xshare send|list|share|status|history|accept|reject|visibility|name|pin|trusted
 #                   the command line, for people and for tests
 #
 # The window (GTK 4, libadwaita) is the workspace member window/
 # (xshare-window): it uses this crate as a library.
+#
+# Credits: the protocol is LocalSend's (https://localsend.org, specification
+# https://github.com/localsend/protocol, by the LocalSend project); this is
+# a new implementation, with no LocalSend code (docs/xshare.md, "Credits").
 [workspace]
 members = [".", "window"]
 
@@ -36,7 +40,7 @@ rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"]
 # The desktop notifications (session bus) of the agent.
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
 # Local socket with file descriptors (SCM_RIGHTS), peer credentials, sockets.
-nix = { version = "0.30", features = ["socket", "uio", "net", "user", "fs"] }
+nix = { version = "0.30", features = ["socket", "uio", "net", "user", "fs", "resource"] }
 
 [profile.release]
 # Small, fast binary: optimize, strip symbols, link-time optimization.
