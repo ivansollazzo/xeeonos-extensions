@@ -624,14 +624,10 @@ async fn send(ui: Rc<Ui>, device: Value, pin: Option<String>) {
 }
 
 async fn add_device(ui: Rc<Ui>) {
-    let Some((address, favorite)) = dialogs::add_device(&ui.window).await else {
+    let Some((address, trust)) = dialogs::add_device(&ui.window, false).await else {
         return;
     };
-    let op = if favorite {
-        "favorite-add"
-    } else {
-        "add-device"
-    };
+    let op = if trust { "trust-add" } else { "add-device" };
     match service::call(json!({"op": op, "value": address})).await {
         Ok(v) => {
             ui.grid.update(&[v["device"].clone()]);

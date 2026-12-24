@@ -17,7 +17,7 @@ pub enum Visibility {
     Off,
     /// Everyone on the network, until a time, then Off.
     Temporary(u64),
-    /// Everyone on the network (always asks, except favorites).
+    /// Everyone on the network (always asks, except trusted devices).
     Everyone,
 }
 
@@ -41,8 +41,12 @@ impl Visibility {
     }
 }
 
+/// A device whose files are saved right away, without a question and
+/// without the PIN. Known by its fingerprint (the SHA-256 of its
+/// certificate), never by its name: anyone can take a name, while the
+/// fingerprint is proven by the certificate the sender presents.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Favorite {
+pub struct Trusted {
     pub fingerprint: String,
     pub alias: String,
     /// "192.168.1.40:53317" for a device added by hand (by its address):
@@ -55,9 +59,7 @@ pub struct Config {
     pub alias: String,
     pub visibility: Visibility,
     pub pin: Option<String>,
-    /// Favorites send without a question and without the PIN.
-    pub favorites: Vec<Favorite>,
-    pub auto_accept_favorites: bool,
+    pub trusted: Vec<Trusted>,
     pub port: u16,
     /// Also look for devices address by address (each /24 of this computer),
     /// for networks that block multicast.
@@ -96,8 +98,7 @@ impl Default for Config {
             alias: default_alias(),
             visibility: Visibility::Everyone,
             pin: None,
-            favorites: Vec::new(),
-            auto_accept_favorites: true,
+            trusted: Vec::new(),
             port: DEFAULT_PORT,
             scan_subnet: false,
         }
@@ -126,10 +127,10 @@ impl Config {
             _ => Visibility::Everyone,
         };
         c.pin = v["pin"].as_str().filter(|p| valid_pin(p)).map(String::from);
-        if let Some(list) = v["favorites"].as_array() {
+        if let Some(list) = v["trusted"].as_array() {
             for f in list {
                 if let Some(fp) = f["fingerprint"].as_str() {
-                    c.favorites.push(Favorite {
+                    c.trusted.push(Trusted {
                         fingerprint: fp.to_string(),
                         alias: f["alias"].as_str().unwrap_or("").to_string(),
                         address: f["address"].as_str().map(String::from),
@@ -137,7 +138,6 @@ impl Config {
                 }
             }
         }
-        c.auto_accept_favorites = v["autoAcceptFavorites"].as_bool().unwrap_or(true);
         c.scan_subnet = v["scanSubnet"].as_bool().unwrap_or(false);
         if let Some(p) = v["port"].as_u64().filter(|p| (1024..=65535).contains(p)) {
             c.port = p as u16;
@@ -155,10 +155,7 @@ impl Config {
             "visibility": self.visibility.name(),
             "until": until,
             "pin": self.pin,
-            "favorites": self.favorites.iter()
-                .map(|f| json!({"fingerprint": f.fingerprint, "alias": f.alias, "address": f.address}))
-                .collect::<Vec<_>>(),
-            "autoAcceptFavorites": self.auto_accept_favorites,
+            "trusted": self.trusted_json(),
             "port": self.port,
             "scanSubnet": self.scan_subnet,
         })
@@ -170,8 +167,20 @@ impl Config {
         std::fs::rename(tmp, Config::path(dir))
     }
 
-    pub fn favorite(&self, fingerprint: &str) -> bool {
-        self.favorites.iter().any(|f| f.fingerprint == fingerprint)
+    /// Is this fingerprint one of the trusted devices (hex, any case).
+    pub fn is_trusted(&self, fingerprint: &str) -> bool {
+        !fingerprint.is_empty()
+            && self
+                .trusted
+                .iter()
+                .any(|f| f.fingerprint.eq_ignore_ascii_case(fingerprint))
+    }
+
+    pub fn trusted_json(&self) -> Vec<Value> {
+        self.trusted
+            .iter()
+            .map(|f| json!({"fingerprint": f.fingerprint, "alias": f.alias, "address": f.address}))
+            .collect()
     }
 }
 
@@ -193,7 +202,7 @@ mod tests {
             pin: Some("481207".into()),
             ..Default::default()
         };
-        c.favorites.push(Favorite {
+        c.trusted.push(Trusted {
             fingerprint: "AB".into(),
             alias: "iPhone".into(),
             address: None,
@@ -204,7 +213,10 @@ mod tests {
         assert_eq!(d.visibility, c.visibility);
         assert!(d.visibility.open());
         assert_eq!(d.pin.as_deref(), Some("481207"));
-        assert!(d.favorite("AB"));
+        assert!(d.is_trusted("AB"));
+        assert!(d.is_trusted("ab"));
+        assert!(!d.is_trusted("CD"));
+        assert!(!d.is_trusted(""));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

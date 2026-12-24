@@ -31,7 +31,7 @@ Files menu have their own small tables (`WORDS`).
   the devices nearby. A click on a device sends; the window closes and one
   notification follows the transfer (waiting, %, sent or declined). If the
   other device asks for a PIN, a small dialog asks for it. "Add…" reaches a
-  device by its IP address (and can keep it in favorites).
+  device by its IP address (and can trust it).
 - **"Share via Link…"** (also the QR button of the window): a QR code and
   a link (`http://<address>:53317`) for any browser on the network, no app
   needed. Optional confirmation for each download and PIN; it shows how
@@ -39,12 +39,13 @@ Files menu have their own small tables (`WORDS`).
   share ends when the window is closed.
 - **Receiving**: a notification with Accept and Decline (or Allow for a
   download from the link page). A click on the notification itself opens
-  the request window (who, the files, "Add to favorites"). A received text
+  the request window (who, the files, "Trust this device"). A received text
   or link gets Copy and Open in Browser.
 - **History** (clock button of the window): sent and received, by day, with
   Show in Folder and Copy.
 - **Preferences** (menu of the window): name, folder for received files,
-  who can send you files, PIN, favorites, port, search address by address.
+  who can send you files, PIN, trusted devices (+ adds one: the devices
+  nearby, or by IP address), port, search address by address.
 - **GNOME quick settings**: a "Sharing" button (symbolic icon) with a menu
   No One / Everyone for 10 Minutes (minutes left) / Everyone on This
   Network / Open Sharing. The GNOME Shell extension
@@ -97,10 +98,19 @@ Files menu have their own small tables (`WORDS`).
   the service and returns at once unless asked to wait; one notification
   follows the transfer (waiting, %, sent, declined).
 - **Who can send.** Visibility: off, 10 minutes, everyone (the default, as
-  LocalSend). Optional PIN (4 to 12 digits). Favorites can be accepted
-  without a question; since a LocalSend sender has no client certificate, a
-  favorite is recognised by its fingerprint *and* the address it was last
-  seen at. A device added by address is also looked for at that address.
+  LocalSend). Optional PIN (4 to 12 digits).
+- **Trusted devices**, as AirDrop does between one's own devices: what they
+  send is saved right away in the received folder, without a question and
+  without the PIN (a notification says it arrived). A trusted device is
+  known by its fingerprint (SHA-256 of its certificate), never by its name
+  or address: the service asks every sender for its certificate during
+  the TLS handshake (optional, as LocalSend does; xshare and LocalSend send
+  it), and trusts only a sender whose certificate has a trusted
+  fingerprint. A sender that claims a trusted fingerprint without proving
+  it is asked like anyone else. Added from the preferences (devices nearby
+  or by IP address), with "Trust this device" on a request, or with
+  `xshare trusted add`. A device added by address is also looked for at
+  that address.
 - **History** is kept by the service (`/var/lib/xshare/history.json`, the
   last 300 entries); each user sees their own.
 - **Received folder**: Downloads by default, per user
@@ -148,7 +158,7 @@ xshare accept [ID] | reject [ID]   answer a request
 xshare visibility off|10min|everyone
 xshare name NEW NAME               the name the others see
 xshare pin off|NUMBER
-xshare favorites [add DEVICE | remove NAME | auto on|off]
+xshare trusted [add DEVICE | remove NAME|FINGERPRINT]
 xshare search-by-address on|off
 
 xshare-window [FILE|FOLDER...]     the Sharing window
