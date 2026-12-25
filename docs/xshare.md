@@ -94,6 +94,10 @@ Files menu have their own small tables (`WORDS`).
   over an existing file (`photo (2).jpg`); a name that tries to leave
   Downloads (`../`, absolute paths) is kept inside it. A file whose SHA-256
   does not match is deleted and refused (422).
+- **Sound.** Something arriving (the question, what a trusted device
+  sends, a text) plays a short sound once, when its notification appears
+  (`extensions/xshare/sounds/`): silent with the system sounds off or Do
+  Not Disturb on.
 - **Sending.** The window and `xshare send` hand the open files to
   the service and returns at once unless asked to wait; one notification
   follows the transfer (waiting, %, sent, declined).
@@ -216,5 +220,7 @@ share.png`).
   download API, the certificate fingerprint as identity), so it works with
   the LocalSend apps. xshare is a new implementation in Rust: it contains
   no LocalSend code.
+- The arrival sound is drawn with the generator of Duetto, the XeeonOS
+  sound theme (github.com/xeeonos/core, `desktop/sounds`).
 - The Rust crates in `source/Cargo.toml` (each under its own license),
   GTK 4 and libadwaita for the window.
