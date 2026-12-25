@@ -1104,7 +1104,8 @@ impl Daemon {
         self.tell(
             uid,
             json!({"op": "notify", "key": format!("recv-{id}"), "state": "receiving",
-                   "peer": dev.alias, "count": count, "done": 0, "total": total, "index": 0}),
+                   "peer": dev.alias, "count": count, "done": 0, "total": total, "index": 0,
+                   "sound": trusted}),
         );
         (200, Some(json!({"sessionId": id, "files": tokens})))
     }

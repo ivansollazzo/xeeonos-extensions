@@ -10,6 +10,7 @@ usr/bin/xshare-window
 usr/share/applications/org.xeeonos.Sharing.desktop
 usr/share/xshare/icons/org.xeeonos.Sharing.svg
 usr/share/xshare/icons/hicolor/scalable/actions/xshare-share-symbolic.svg
+usr/share/xshare/sounds/receive.oga
 usr/share/gnome-shell/extensions/sharing@xeeonos.github.io/extension.js
 usr/share/gnome-shell/extensions/sharing@xeeonos.github.io/metadata.json
 usr/share/nautilus-python/extensions/xshare.py

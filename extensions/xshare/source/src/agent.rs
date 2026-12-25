@@ -20,6 +20,21 @@ use zbus::zvariant::Value as Variant;
 /// The icon of every notification: symbolic, like the system's own.
 const ICON: &str = "emblem-shared-symbolic";
 
+/// The sound of something arriving (sounds/README.md), played by the
+/// notification server once, when the notification first appears.
+const SOUND: &str = "/usr/share/xshare/sounds/receive.oga";
+
+/// Whether a notification may make a sound now: not with Do Not Disturb on
+/// (GNOME still shows urgent banners then, and plays their sound). The
+/// system sounds set to "None" (event-sounds) silence it in the server.
+fn sound_allowed() -> bool {
+    std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.notifications", "show-banners"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim() != "false")
+        .unwrap_or(true)
+}
+
 struct Notifier {
     proxy: Proxy<'static>,
     t: Text,
@@ -41,6 +56,23 @@ impl Notifier {
         urgent: bool,
         msg: &Value,
     ) {
+        self.show_with_sound(key, summary, body, actions, progress, urgent, false, msg);
+    }
+
+    /// `sound`: the arrival sound, only if this notification is new (an
+    /// update of the same one, such as the progress, stays silent).
+    #[allow(clippy::too_many_arguments)]
+    fn show_with_sound(
+        &self,
+        key: &str,
+        summary: &str,
+        body: &str,
+        actions: &[(&str, &str)],
+        progress: Option<u64>,
+        urgent: bool,
+        sound: bool,
+        msg: &Value,
+    ) {
         let replaces = self.ids.lock().unwrap().get(key).copied().unwrap_or(0);
         let mut acts: Vec<&str> = Vec::new();
         for (id, label) in actions {
@@ -52,6 +84,9 @@ impl Notifier {
         hints.insert("desktop-entry", Variant::from("org.xeeonos.Sharing"));
         if let Some(p) = progress {
             hints.insert("value", Variant::I32(p.min(100) as i32));
+        }
+        if sound && replaces == 0 && Path::new(SOUND).exists() && sound_allowed() {
+            hints.insert("sound-file", Variant::from(SOUND));
         }
         let r: zbus::Result<u32> = self.proxy.call(
             "Notify",
@@ -398,13 +433,16 @@ pub fn run() -> io::Result<()> {
                     n.t.wants_many(files.len(), &size(total, &n.t))
                 };
                 let yes = if download { n.t.allow() } else { n.t.accept() };
-                n.show(
+                // Something wants to arrive: the sound (not for a download
+                // of the user's own shared files).
+                n.show_with_sound(
                     msg["key"].as_str().unwrap_or("ask"),
                     peer,
                     &body,
                     &[("default", ""), ("reject", n.t.reject()), ("accept", yes)],
                     None,
                     true,
+                    !download,
                     &msg,
                 );
             }
@@ -418,13 +456,14 @@ pub fn run() -> io::Result<()> {
                 } else {
                     ("show", n.t.open())
                 };
-                n.show(
+                n.show_with_sound(
                     msg["key"].as_str().unwrap_or("text"),
                     &n.t.sent_you(peer, link),
                     &shown,
                     &[("default", ""), ("copy", n.t.copy()), second],
                     None,
                     false,
+                    true,
                     &msg,
                 );
             }
@@ -517,13 +556,16 @@ fn notify(n: &Notifier, msg: &Value, base: &Path) {
         ),
         "receiving" => {
             let index = msg["index"].as_u64().unwrap_or(0) as usize;
-            n.show(
+            // "sound": from a trusted device, saved with no question asked
+            // (otherwise the question already played it).
+            n.show_with_sound(
                 key,
                 &t.receiving_from(peer),
                 &t.receiving_body(index + 1, count, pct),
                 &cancel,
                 Some(pct),
                 false,
+                msg["sound"] == true,
                 msg,
             )
         }
