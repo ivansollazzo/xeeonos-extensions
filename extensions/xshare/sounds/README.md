@@ -12,5 +12,5 @@ leaves the sound out (GNOME would still play it with the urgent question).
 
 It is original, drawn by `generate.py` with the instruments of Duetto, the
 XeeonOS sound theme (`desktop/sounds/generate.py` in
-<https://github.com/xeeonos/core>): two notes a fifth apart going up, as
-every "yes" in Duetto, the second one sliding into place.
+<https://github.com/xeeonos/core>): two notes an octave apart going up, as
+every "yes" in Duetto, the second one sliding up into place.
